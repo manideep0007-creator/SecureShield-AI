@@ -227,6 +227,87 @@ class TestDatabaseInitializationSecurity:
             res = client.get("/live")
             assert res.status_code == 200
 
+    def test_threat_store_lazy_initializes_on_clean_data_dir(self, tmp_path, monkeypatch):
+        from app.intelligence.threat_feeds import ThreatFeedStore
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        store = ThreatFeedStore()
+        # Construction must not create threat_feeds.db
+        assert not os.path.exists(tmp_path / "threat_feeds.db")
+
+        # First lookup lazily creates schema and baseline whitelist/hashes without OperationalError
+        assert store.lookup_url("https://example.com/clean") is None
+        assert store.is_whitelisted_domain("google.com") is True
+        assert store.lookup_hash("275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f") is not None
+        assert os.path.exists(tmp_path / "threat_feeds.db")
+
+    def test_threat_store_concurrent_first_lookups_same_instance(self, tmp_path, monkeypatch):
+        import concurrent.futures
+        from app.intelligence.threat_feeds import PRE_SEEDED_MALWARE_HASHES, TOP_WHITELIST_DOMAINS, ThreatFeedStore
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        store = ThreatFeedStore()
+        eicar_sha = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
+
+        def worker(idx: int):
+            url_res = store.lookup_url(f"https://example-{idx}.com/path")
+            hash_res = store.lookup_hash(eicar_sha)
+            wl_res = store.is_whitelisted_domain("google.com")
+            return url_res is None and hash_res is not None and wl_res is True
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(worker, range(16)))
+        assert all(results)
+        stats = store.get_statistics()
+        assert stats["malware_hashes_count"] == len(PRE_SEEDED_MALWARE_HASHES)
+        assert stats["whitelisted_domains_count"] == len(TOP_WHITELIST_DOMAINS)
+
+    def test_threat_store_concurrent_init_two_instances_same_db(self, tmp_path):
+        import concurrent.futures
+        from app.intelligence.threat_feeds import PRE_SEEDED_MALWARE_HASHES, TOP_WHITELIST_DOMAINS, ThreatFeedStore
+
+        db_file = str(tmp_path / "shared_threat_feeds.db")
+        store_a = ThreatFeedStore(db_path=db_file)
+        store_b = ThreatFeedStore(db_path=db_file)
+        eicar_sha = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
+
+        barrier = concurrent.futures.ThreadPoolExecutor(max_workers=4)
+        try:
+            futs = [
+                barrier.submit(store_a.lookup_hash, eicar_sha),
+                barrier.submit(store_b.lookup_hash, eicar_sha),
+                barrier.submit(store_a.is_whitelisted_domain, "google.com"),
+                barrier.submit(store_b.is_whitelisted_domain, "google.com"),
+            ]
+            results = [f.result() for f in futs]
+        finally:
+            barrier.shutdown(wait=True)
+
+        assert results[0] is not None and results[1] is not None
+        assert results[2] is True and results[3] is True
+        stats = store_a.get_statistics()
+        assert stats["malware_hashes_count"] == len(PRE_SEEDED_MALWARE_HASHES)
+        assert stats["whitelisted_domains_count"] == len(TOP_WHITELIST_DOMAINS)
+
+    def test_threat_store_startup_does_not_repeat_init_on_lookups(self, tmp_path, monkeypatch):
+        from app.intelligence.threat_feeds import threat_store
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        init_calls = 0
+        original_init_db = threat_store.init_db
+
+        def counted_init():
+            nonlocal init_calls
+            init_calls += 1
+            return original_init_db()
+
+        monkeypatch.setattr(threat_store, "init_db", counted_init)
+        with TestClient(app):
+            assert init_calls == 1
+            threat_store.lookup_url("https://example.com")
+            threat_store.is_whitelisted_domain("google.com")
+            assert init_calls == 1
+
 
 class TestRateLimiterInitializationSecurity:
     def test_importing_security_does_not_create_rate_limits_db(self, tmp_path):

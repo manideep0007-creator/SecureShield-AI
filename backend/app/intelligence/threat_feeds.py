@@ -22,6 +22,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from threading import Lock
 from typing import Any
 from urllib.parse import urlparse
 
@@ -124,6 +125,19 @@ class ThreatFeedStore:
 
     def __init__(self, db_path: str | None = None) -> None:
         self._custom_path = db_path
+        self._init_lock = Lock()
+        self._initialized_paths: set[str] = set()
+
+    def ensure_initialized(self) -> None:
+        """Thread-safely initialize the threat feed schema once per database path."""
+        path = os.path.abspath(self.db_path)
+        if path in self._initialized_paths and os.path.exists(path):
+            return
+        with self._init_lock:
+            path = os.path.abspath(self.db_path)
+            if path in self._initialized_paths and os.path.exists(path):
+                return
+            self.init_db()
 
     @property
     def db_path(self) -> str:
@@ -195,10 +209,12 @@ class ThreatFeedStore:
             """)
 
         self.seed_baseline_if_empty()
+        self._initialized_paths.add(os.path.abspath(self.db_path))
 
     def seed_baseline_if_empty(self) -> None:
         """Seed baseline threat samples and legitimate whitelists."""
         with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             cursor = conn.execute("SELECT COUNT(*) FROM malicious_hashes")
             count = cursor.fetchone()[0]
             if count == 0:
@@ -231,6 +247,7 @@ class ThreatFeedStore:
         """Fast indexed search for verified malware hash."""
         if not sha256:
             return None
+        self.ensure_initialized()
         clean_hash = sha256.strip().lower()
         with self._connection() as conn:
             row = conn.execute(
@@ -245,6 +262,7 @@ class ThreatFeedStore:
         """Fast search for exact malicious URL or malicious host match."""
         if not url:
             return None
+        self.ensure_initialized()
         clean_url = url.strip()
         parsed = urlparse(clean_url)
         domain = (parsed.hostname or "").lower()
@@ -320,6 +338,7 @@ class ThreatFeedStore:
         vt_percent: float = 100.0,
         source: str = "Manual",
     ) -> bool:
+        self.ensure_initialized()
         with self._connection() as conn:
             cursor = conn.execute("""
                 INSERT OR REPLACE INTO malicious_hashes
@@ -343,6 +362,7 @@ class ThreatFeedStore:
         tags: str = "",
         source: str = "Manual",
     ) -> bool:
+        self.ensure_initialized()
         domain = urlparse(url).hostname or ""
         with self._connection() as conn:
             cursor = conn.execute("""
@@ -488,6 +508,7 @@ class ThreatFeedStore:
 
     def get_statistics(self) -> dict[str, Any]:
         """Return counts of active indicators and sync metadata."""
+        self.ensure_initialized()
         with self._connection() as conn:
             url_count = conn.execute("SELECT COUNT(*) FROM malicious_urls").fetchone()[0]
             hash_count = conn.execute("SELECT COUNT(*) FROM malicious_hashes").fetchone()[0]
