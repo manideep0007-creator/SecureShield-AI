@@ -616,6 +616,107 @@
                             </LinearLayout>
                         </com.google.android.material.card.MaterialCardView>
 
+                        <!-- MODULE 1B: DEVICE-WIDE NETWORK DNS PROTECTION CARD -->
+                        <com.google.android.material.card.MaterialCardView
+                            android:id="@+id/card_network_protection"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="12dp"
+                            app:cardBackgroundColor="@color/glass_surface"
+                            app:strokeColor="@color/glass_stroke"
+                            app:strokeWidth="1dp"
+                            app:cardCornerRadius="20dp"
+                            app:cardElevation="0dp">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:padding="16dp">
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="horizontal"
+                                    android:gravity="center_vertical">
+
+                                    <ImageView
+                                        android:layout_width="32dp"
+                                        android:layout_height="32dp"
+                                        android:src="@drawable/ic_shield_protected"
+                                        app:tint="@color/cyber_cyan"
+                                        android:layout_marginEnd="12dp" />
+
+                                    <LinearLayout
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:orientation="vertical">
+
+                                        <TextView
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:text="Network DNS Shield"
+                                            android:textSize="15sp"
+                                            android:textStyle="bold"
+                                            android:textColor="@color/text_primary" />
+
+                                        <TextView
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:text="Local-first DNS threat filtering (VPN)"
+                                            android:textSize="11.5sp"
+                                            android:textColor="@color/text_secondary"
+                                            android:layout_marginTop="2dp" />
+                                    </LinearLayout>
+
+                                    <androidx.appcompat.widget.SwitchCompat
+                                        android:id="@+id/switch_network_protection"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content" />
+                                </LinearLayout>
+
+                                <TextView
+                                    android:id="@+id/text_network_protection_status"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Disabled"
+                                    android:textSize="11.5sp"
+                                    android:textColor="@color/text_muted"
+                                    android:layout_marginTop="8dp" />
+
+                                <TextView
+                                    android:id="@+id/text_network_protection_metrics"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="Domains checked: 0 • Blocked: 0 • Last DNS: Never"
+                                    android:textSize="11sp"
+                                    android:textColor="@color/text_secondary"
+                                    android:fontFamily="monospace"
+                                    android:layout_marginTop="4dp" />
+
+                                <TextView
+                                    android:id="@+id/text_network_backend_status"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="Cloud Sync: Standby • Feed: Not synced"
+                                    android:textSize="10.5sp"
+                                    android:textColor="@color/text_muted"
+                                    android:fontFamily="monospace"
+                                    android:layout_marginTop="2dp" />
+
+                                <TextView
+                                    android:id="@+id/text_network_conflict_notice"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text=""
+                                    android:textSize="11sp"
+                                    android:textColor="@color/threat_warning"
+                                    android:layout_marginTop="6dp"
+                                    android:visibility="gone" />
+                            </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+
                         <!-- MODULE 2: GMAIL / INBOX SCANNING LIQUID GLASS CARD -->
                         <com.google.android.material.card.MaterialCardView
                             android:id="@+id/card_gmail"

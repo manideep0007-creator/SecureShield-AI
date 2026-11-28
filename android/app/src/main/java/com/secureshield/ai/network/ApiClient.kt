@@ -89,10 +89,31 @@ data class FeedbackSubmissionResponse(
     val timestamp: String?
 )
 
+data class BatchReputationRequest(
+    val domains: List<String>,
+    val client_version: String? = null
+)
+
+data class DomainReputationItem(
+    val domain: String,
+    val verdict: String,
+    val risk_score: Float,
+    val cache_ttl_seconds: Int,
+    val source: String,
+    val matched_domain: String? = null
+)
+
+data class BatchReputationResponse(
+    val results: List<DomainReputationItem>,
+    val generated_at: String,
+    val feed_freshness: Map<String, Any> = emptyMap(),
+    val degraded: Boolean = false
+)
+
 interface SecureShieldApi {
     @POST("/api/scan")
     suspend fun scan(@Body request: ScanInput): Response<JsonObject>
-    
+
     @POST("/api/feedback")
     suspend fun sendFeedback(@Body request: FeedbackRequest): Response<FeedbackSubmissionResponse>
 
@@ -110,6 +131,9 @@ interface SecureShieldApi {
 
     @retrofit2.http.GET("/health")
     suspend fun healthCheck(): Response<JsonObject>
+
+    @POST("/api/network/reputation/batch")
+    suspend fun checkDomainReputationBatch(@Body request: BatchReputationRequest): Response<BatchReputationResponse>
 }
 
 class MalformedScanResponseException(message: String) : RuntimeException(message)
@@ -453,4 +477,4 @@ sealed class ProbeResult {
 open class ScanException(message: String, val statusCode: Int? = null) : Exception(message)
 class ScanAuthException(message: String = "Authentication or authorization failure.") : ScanException(message, 401)
 class ScanRateLimitException(message: String = "Rate limit exceeded. Please retry later.", val retryAfterSeconds: Int = 60) : ScanException(message, 429)
-class ScanInvalidInputException(message: String = "Invalid scan input payload.") : ScanException(message, 422)
+class ScanInvalidInputException(message: String = "Invalid scan input payload.") : ScanException(message, 422)

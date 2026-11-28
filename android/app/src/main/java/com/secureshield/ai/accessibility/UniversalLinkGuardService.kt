@@ -125,6 +125,23 @@ class UniversalLinkGuardService : AccessibilityService() {
                     val instantVerdict = OnDeviceHeuristicEngine.scan(input)
                     handleScanVerdict(instantVerdict, sourcePackage, targetDisplay = url)
 
+                    // Avoid redundant cloud scan if local reputation cache already has a fresh BLOCK/ALLOW verdict
+                    val repStore = com.secureshield.ai.vpn.LocalReputationStore(applicationContext)
+                    val cachedDomainRep = try {
+                        com.secureshield.ai.vpn.DomainNormalizer.normalize(url)?.let { host ->
+                            com.secureshield.ai.vpn.ReputationCacheManager(repStore).getCached(host)
+                        }
+                    } finally {
+                        repStore.close()
+                    }
+                    if (cachedDomainRep != null &&
+                        (cachedDomainRep.verdict == com.secureshield.ai.vpn.ReputationVerdict.BLOCK ||
+                            (cachedDomainRep.verdict == com.secureshield.ai.vpn.ReputationVerdict.ALLOW &&
+                                cachedDomainRep.userAllowlisted))
+                    ) {
+                        continue
+                    }
+
                     val success = try {
                         scanAndReport(input, sourcePackage, targetDisplay = url)
                     } catch (e: Exception) {

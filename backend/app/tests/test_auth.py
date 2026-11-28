@@ -470,3 +470,89 @@ def test_user_vault_endpoints_reject_api_key_alone(monkeypatch):
         res = client.get(endpoint, headers={"X-API-Key": valid_key})
         assert res.status_code == 401, f"{endpoint} should reject API-key-only access"
         assert "token" in res.text.lower()
+
+
+def test_google_duplicate_login_and_sub_mapping(monkeypatch):
+    """Returning Google users must log in by stable `sub` without creating duplicate accounts."""
+    future_exp = str(int(time.time()) + 3600)
+    current_email = "first.address@gmail.com"
+
+    class MockGoogleResponse:
+        status_code = 200
+        def json(self):
+            return {
+                "iss": "https://accounts.google.com",
+                "aud": "expected-client-id.apps.googleusercontent.com",
+                "sub": "google_sub_stable_777",
+                "email": current_email,
+                "email_verified": "true",
+                "name": "Global User",
+                "exp": future_exp,
+            }
+
+    async def mock_get(self, url, params=None):
+        return MockGoogleResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient.get", mock_get)
+
+    res1 = client.post("/api/auth/google", json={"id_token": "tok_1"})
+    assert res1.status_code == 200
+    body1 = res1.json()
+    assert body1["status"] == "auto_created"
+    user_id_1 = body1["user"]["user_id"]
+
+    # Second login with same sub (even without client-supplied email) -> same user, no duplicate
+    current_email = "changed.alias@gmail.com"
+    res2 = client.post("/api/auth/google", json={"id_token": "tok_2"})
+    assert res2.status_code == 200
+    body2 = res2.json()
+    assert body2["status"] == "authenticated"
+    assert body2["user"]["user_id"] == user_id_1
+
+
+def test_google_does_not_silently_link_existing_local_account(monkeypatch):
+    """Existing email/password accounts must not be silently linked solely on email match."""
+    local_email = "local.only@secureshield.ai"
+    create_user(email=local_email, password="StrongLocalPassword123!", provider="local")
+
+    class MockGoogleResponse:
+        status_code = 200
+        def json(self):
+            return {
+                "iss": "https://accounts.google.com",
+                "aud": "expected-client-id.apps.googleusercontent.com",
+                "sub": "google_sub_attacker_999",
+                "email": local_email,
+                "email_verified": "true",
+                "exp": str(int(time.time()) + 3600),
+            }
+
+    async def mock_get(self, url, params=None):
+        return MockGoogleResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient.get", mock_get)
+
+    res = client.post("/api/auth/google", json={"id_token": "tok_local_collision"})
+    assert res.status_code == 409
+    assert res.json()["detail"]["code"] == "account_linking_required"
+
+
+def test_google_concurrent_registration_is_atomic():
+    """Concurrent first-time Google logins for the same sub must create exactly one user."""
+    import concurrent.futures
+
+    def worker():
+        return authenticate_or_create_google_user(
+            email="concurrent.google@gmail.com",
+            full_name="Concurrent User",
+            google_sub="google_sub_concurrent_555",
+        )
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(lambda _: worker(), range(6)))
+
+    user_ids = {user["user_id"] for user, _ in results}
+    statuses = [status for _, status in results]
+    assert len(user_ids) == 1
+    assert statuses.count("auto_created") == 1
+    assert statuses.count("authenticated") == 5

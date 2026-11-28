@@ -6,8 +6,10 @@ from app.database.feedback import save_feedback
 from app.evaluation.feedback_metrics import get_feedback_metrics
 from app.engines.pipeline import UnifiedScanPipeline
 from app.models.feedback import EvaluationMetrics, FeedbackRequest, FeedbackSubmissionResponse
+from app.models.network_reputation import BatchDomainReputationRequest, BatchDomainReputationResponse
 from app.models.scan_input import ScanInput
 from app.models.scan_response import UnifiedScanResponse
+from app.services.network_reputation import network_reputation_service
 
 from app.config.config import settings
 
@@ -71,6 +73,15 @@ async def api_threat_intelligence_sync():
     from app.intelligence.threat_feeds import threat_store
     result = await threat_store.sync_live_feeds()
     return result
+
+
+@router.post("/network/reputation/batch", response_model=BatchDomainReputationResponse)
+def api_network_reputation_batch(payload: BatchDomainReputationRequest):
+    """
+    Fast batched domain reputation lookup backed by indexed threat-feed tables and TTL cache.
+    Never runs the full 7-engine scan pipeline and never treats unavailable feeds as safe.
+    """
+    return network_reputation_service.lookup_batch(payload.domains)
 
 
 @router.post("/scan", response_model=UnifiedScanResponse)

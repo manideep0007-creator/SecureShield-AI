@@ -102,6 +102,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var textUniversalGuardStatus: TextView
     private lateinit var btnAccessibilitySettings: View
     private lateinit var btnViewDetails: View
+
+    private var switchNetworkProtection: SwitchCompat? = null
+    private var textNetworkProtectionStatus: TextView? = null
+    private var textNetworkProtectionMetrics: TextView? = null
+    private var textNetworkBackendStatus: TextView? = null
+    private var textNetworkConflictNotice: TextView? = null
     
     private var currentResult: UnifiedScanResponse? = null
     private var currentResultSourceType = "unknown"
@@ -115,6 +121,22 @@ class MainActivity : AppCompatActivity() {
         ScanHistoryRepository(applicationContext, userDbName)
     }
     private val scanHistoryRepository by scanHistoryRepositoryDelegate
+
+    private val vpnPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == RESULT_OK) {
+                com.secureshield.ai.vpn.NetworkProtectionManager.startVpnService(this)
+                Toast.makeText(this, "Network DNS Shield started.", Toast.LENGTH_SHORT).show()
+            } else {
+                com.secureshield.ai.vpn.NetworkProtectionManager.setUserEnabled(this, false)
+                Toast.makeText(
+                    this,
+                    "VPN permission declined. Network DNS Shield remains off.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            updateNetworkProtectionUi()
+        }
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -220,7 +242,42 @@ class MainActivity : AppCompatActivity() {
         textUniversalGuardStatus = findViewById(R.id.text_universal_guard_status)
         btnAccessibilitySettings = findViewById(R.id.btn_accessibility_settings)
 
+        switchNetworkProtection = findViewById(R.id.switch_network_protection)
+        textNetworkProtectionStatus = findViewById(R.id.text_network_protection_status)
+        textNetworkProtectionMetrics = findViewById(R.id.text_network_protection_metrics)
+        textNetworkBackendStatus = findViewById(R.id.text_network_backend_status)
+        textNetworkConflictNotice = findViewById(R.id.text_network_conflict_notice)
+
         updateUniversalGuardUi()
+        updateNetworkProtectionUi()
+
+        switchNetworkProtection?.setOnClickListener {
+            val wantEnable = switchNetworkProtection?.isChecked == true
+            if (!wantEnable) {
+                com.secureshield.ai.vpn.NetworkProtectionManager.stopVpnService(this)
+                updateNetworkProtectionUi()
+                Toast.makeText(this, "Network DNS Shield stopped.", Toast.LENGTH_SHORT).show()
+            } else {
+                if (com.secureshield.ai.vpn.NetworkProtectionManager.isAnotherVpnActive(this)) {
+                    switchNetworkProtection?.isChecked = false
+                    updateNetworkProtectionUi()
+                    AlertDialog.Builder(this)
+                        .setTitle("Another VPN Is Active")
+                        .setMessage("Android allows only one active VPN at a time. Disconnect your current VPN before enabling SecureShield Network DNS Shield.")
+                        .setPositiveButton("OK", null)
+                        .show()
+                    return@setOnClickListener
+                }
+                val prepareIntent = com.secureshield.ai.vpn.NetworkProtectionManager.prepareVpn(this)
+                if (prepareIntent != null) {
+                    switchNetworkProtection?.isChecked = false
+                    vpnPermissionLauncher.launch(prepareIntent)
+                } else {
+                    com.secureshield.ai.vpn.NetworkProtectionManager.startVpnService(this)
+                    updateNetworkProtectionUi()
+                }
+            }
+        }
 
         btnAccessibilitySettings.setOnClickListener {
             promptAndOpenAccessibilitySettings()
@@ -866,6 +923,42 @@ class MainActivity : AppCompatActivity() {
         updateHeroProtectionState()
     }
 
+    private fun updateNetworkProtectionUi() {
+        val snap = com.secureshield.ai.vpn.NetworkProtectionManager.snapshot(this)
+        switchNetworkProtection?.isChecked = snap.vpnRunning
+        textNetworkProtectionStatus?.text = if (snap.vpnRunning) {
+            "Active • ${snap.statusLabel}"
+        } else {
+            snap.statusLabel
+        }
+        val statusColor = if (snap.vpnRunning) R.color.threat_safe else R.color.text_muted
+        textNetworkProtectionStatus?.setTextColor(ContextCompat.getColor(this, statusColor))
+
+        val lastDnsStr = if (snap.lastDnsInspectionMillis > 0L) {
+            DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(snap.lastDnsInspectionMillis))
+        } else {
+            "Never"
+        }
+        textNetworkProtectionMetrics?.text =
+            "Domains: ${snap.domainsChecked} • Blocked: ${snap.threatsBlocked} • Last DNS: $lastDnsStr"
+        textNetworkBackendStatus?.text =
+            "Cloud Sync: ${snap.backendStatus} • Feed: ${snap.feedFreshness}"
+
+        if (snap.otherVpnActive) {
+            textNetworkConflictNotice?.text =
+                "Another VPN is currently active. Android allows only one VPN connection at a time."
+            textNetworkConflictNotice?.visibility = View.VISIBLE
+        } else if (snap.userEnabled && !snap.vpnRunning &&
+            com.secureshield.ai.vpn.NetworkProtectionManager.prepareVpn(this) != null
+        ) {
+            textNetworkConflictNotice?.text =
+                "VPN permission is required to monitor DNS queries."
+            textNetworkConflictNotice?.visibility = View.VISIBLE
+        } else {
+            textNetworkConflictNotice?.visibility = View.GONE
+        }
+    }
+
     private fun promptAndOpenAccessibilitySettings() {
         AlertDialog.Builder(this)
             .setTitle("Enable Guardian Mode")
@@ -1143,6 +1236,7 @@ class MainActivity : AppCompatActivity() {
 
     private val telemetryReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            updateNetworkProtectionUi()
             refreshTelemetryMetrics()
             updateInboxTab()
             loadHistoryTab()
@@ -1153,15 +1247,19 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         ensureNotificationPermission()
         updateUniversalGuardUi()
+        updateNetworkProtectionUi()
         updateHeroProtectionState()
         refreshSystemTelemetry()
         refreshTelemetryMetrics()
         updateInboxTab()
         try {
+            val filter = android.content.IntentFilter("com.secureshield.ai.ACTION_TELEMETRY_UPDATED").apply {
+                addAction(com.secureshield.ai.vpn.NetworkProtectionManager.ACTION_VPN_STATE_CHANGED)
+            }
             androidx.core.content.ContextCompat.registerReceiver(
                 this,
                 telemetryReceiver,
-                android.content.IntentFilter("com.secureshield.ai.ACTION_TELEMETRY_UPDATED"),
+                filter,
                 androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
             )
         } catch (_: Exception) {}

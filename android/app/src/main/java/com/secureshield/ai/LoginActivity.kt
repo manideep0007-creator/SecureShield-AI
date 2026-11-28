@@ -44,6 +44,7 @@ class LoginActivity : AppCompatActivity() {
 
     private var isSignUpMode = false
     private var isPasswordVisible = false
+    private var isGoogleSignInInFlight = false
 
     private lateinit var tabSignIn: TextView
     private lateinit var tabSignUp: TextView
@@ -64,40 +65,37 @@ class LoginActivity : AppCompatActivity() {
 
     private val googleSignInLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            isGoogleSignInInFlight = false
+            setLoading(false)
             val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
             try {
                 val account: GoogleSignInAccount = task.getResult(ApiException::class.java)
-                val email = account.email
-                if (email.isNullOrBlank()) {
-                    showStatusMessage("Google account email could not be retrieved.", isError = true)
+                val idToken = account.idToken
+                if (idToken.isNullOrBlank()) {
+                    showStatusMessage(
+                        "Google sign-in is temporarily unavailable. Please sign in with Email & Password.",
+                        isError = true
+                    )
                     return@registerForActivityResult
                 }
-                executeGoogleAuth(email, account.displayName ?: "", account.idToken)
+                executeGoogleAuth(account.email ?: "", account.displayName ?: "", idToken)
             } catch (e: ApiException) {
-                when (e.statusCode) {
-                    CommonStatusCodes.DEVELOPER_ERROR -> { // 10
-                        showStatusMessage(
-                            "Google Sign-In is not registered in Google Cloud Console (Code 10). Please sign in with Email & Password above.",
-                            isError = true
-                        )
-                        showGoogleDeveloperErrorDialog()
-                    }
-                    GoogleSignInStatusCodes.SIGN_IN_CANCELLED -> { // 12501
-                        // User cancelled Google sign-in dialog - silently reset without jarring red error
-                        hideStatusMessage()
-                    }
-                    CommonStatusCodes.NETWORK_ERROR -> { // 7
-                        showStatusMessage("Google sign-in network error. Please check your internet connection.", isError = true)
-                    }
-                    else -> {
-                        showStatusMessage(
-                            "Google sign-in unavailable (Code: ${e.statusCode}). Please sign in with Email & Password above.",
-                            isError = true
-                        )
-                    }
+                val mapped = com.secureshield.ai.auth.GoogleAuthHelper.mapGoogleSignInError(
+                    statusCode = e.statusCode,
+                    isDebugBuild = BuildConfig.DEBUG,
+                    packageName = packageName,
+                    sha1 = if (BuildConfig.DEBUG) getAppSha1Fingerprint() else null
+                )
+                if (mapped.debugDiagnostic != null) {
+                    android.util.Log.w("LoginActivity", mapped.debugDiagnostic)
                 }
-            } catch (e: Exception) {
-                showStatusMessage("Google sign-in error: ${e.localizedMessage}", isError = true)
+                if (mapped.isError) {
+                    showStatusMessage(mapped.userMessage, isError = true)
+                } else {
+                    hideStatusMessage()
+                }
+            } catch (_: Exception) {
+                showStatusMessage("Google sign-in is temporarily unavailable.", isError = true)
             }
         }
 
@@ -316,29 +314,43 @@ class LoginActivity : AppCompatActivity() {
     }
 
     private fun setupGoogleSignIn() {
-        val gsoBuilder = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-            .requestEmail()
-            .requestProfile()
+        val stringResClientId = runCatching {
+            val resId = resources.getIdentifier("default_web_client_id", "string", packageName)
+            if (resId != 0) getString(resId) else null
+        }.getOrNull()
 
-        val clientIdResId = resources.getIdentifier("default_web_client_id", "string", packageName)
-        if (clientIdResId != 0) {
-            try {
-                val clientId = getString(clientIdResId)
-                if (clientId.isNotBlank() && !clientId.startsWith("your-") && clientId.contains(".apps.googleusercontent.com")) {
-                    gsoBuilder.requestIdToken(clientId)
-                }
-            } catch (_: Exception) {}
+        val webClientId = com.secureshield.ai.auth.GoogleAuthHelper.resolveWebClientId(
+            buildConfigClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID,
+            stringResClientId = stringResClientId
+        )
+
+        val googleClient = webClientId?.let { clientId ->
+            val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                .requestEmail()
+                .requestProfile()
+                .requestIdToken(clientId)
+                .build()
+            GoogleSignIn.getClient(this, gso)
         }
 
-        val googleClient = GoogleSignIn.getClient(this, gsoBuilder.build())
-
         btnGoogleSignIn.setOnClickListener {
+            if (isGoogleSignInInFlight) return@setOnClickListener
             hideStatusMessage()
+            if (googleClient == null) {
+                showStatusMessage(
+                    "Google sign-in is temporarily unavailable. Please sign in with Email & Password.",
+                    isError = true
+                )
+                return@setOnClickListener
+            }
+            isGoogleSignInInFlight = true
+            setLoading(true)
             try {
-                val signInIntent = googleClient.signInIntent
-                googleSignInLauncher.launch(signInIntent)
-            } catch (e: Exception) {
-                showStatusMessage("Google Sign-In unavailable: ${e.localizedMessage}", isError = true)
+                googleSignInLauncher.launch(googleClient.signInIntent)
+            } catch (_: Exception) {
+                isGoogleSignInInFlight = false
+                setLoading(false)
+                showStatusMessage("Google sign-in is temporarily unavailable.", isError = true)
             }
         }
     }
@@ -456,22 +468,22 @@ class LoginActivity : AppCompatActivity() {
                     if (response.isSuccessful && response.body() != null) {
                         val auth = response.body()!!
                         UserSessionManager.saveSession(this@LoginActivity, auth)
-                        Toast.makeText(
-                            this@LoginActivity,
-                            "Google authentication verified. Threat vault active.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        val msg = com.secureshield.ai.auth.GoogleAuthHelper.mapSuccessMessage(auth.status)
+                        Toast.makeText(this@LoginActivity, msg, Toast.LENGTH_SHORT).show()
                         navigateToMain()
                     } else {
                         val errorJson = response.errorBody()?.string() ?: ""
-                        val msg = parseErrorMessage(errorJson, "Google authentication could not be completed.")
+                        val msg = parseErrorMessage(errorJson, "Google sign-in is temporarily unavailable.")
                         showStatusMessage(msg, isError = true)
                     }
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     setLoading(false)
-                    showStatusMessage("Google auth error: ${e.localizedMessage}", isError = true)
+                    showStatusMessage(
+                        com.secureshield.ai.auth.GoogleAuthHelper.mapNetworkExceptionMessage(),
+                        isError = true
+                    )
                 }
             }
         }
@@ -535,40 +547,13 @@ class LoginActivity : AppCompatActivity() {
                 @Suppress("DEPRECATION")
                 packageInfo.signatures
             }
-            val cert = signatures?.firstOrNull()?.toByteArray() ?: return "7E:66:D5:FD:FA:DF:00:72:A9:5F:CA:1B:0E:63:39:A5:1F:4D:54:8C"
+            val cert = signatures?.firstOrNull()?.toByteArray() ?: return "unavailable"
             val md = java.security.MessageDigest.getInstance("SHA-1")
             val digest = md.digest(cert)
             digest.joinToString(":") { "%02X".format(it) }
         } catch (_: Exception) {
-            "7E:66:D5:FD:FA:DF:00:72:A9:5F:CA:1B:0E:63:39:A5:1F:4D:54:8C"
+            "unavailable"
         }
-    }
-
-    private fun showGoogleDeveloperErrorDialog() {
-        val sha1 = getAppSha1Fingerprint()
-        val pkg = packageName
-
-        val message = "Google Play Services returned Code 10 (DEVELOPER_ERROR).\n\n" +
-            "Google Sign-In requires registering this app's package and SHA-1 signing key in Google Cloud Console (APIs & Services > Credentials > OAuth 2.0 Client ID > Android):\n\n" +
-            "• Package Name:\n$pkg\n\n" +
-            "• SHA-1 Fingerprint:\n$sha1\n\n" +
-            "You can sign in immediately using Email & Password above, or tap 'Copy SHA-1' to configure it in Google Cloud."
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Google Sign-In Setup")
-            .setMessage(message)
-            .setPositiveButton("Copy SHA-1") { _, _ ->
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val clip = ClipData.newPlainText("SecureShield SHA-1", sha1)
-                clipboard.setPrimaryClip(clip)
-                Toast.makeText(this, "SHA-1 fingerprint copied to clipboard!", Toast.LENGTH_LONG).show()
-                editEmail.requestFocus()
-            }
-            .setNeutralButton("Sign In with Email") { _, _ ->
-                editEmail.requestFocus()
-            }
-            .setNegativeButton("Close", null)
-            .show()
     }
 
     private fun navigateToMain() {

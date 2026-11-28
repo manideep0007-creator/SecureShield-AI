@@ -15,9 +15,9 @@ class LoginRequest(BaseModel):
 
 
 class GoogleAuthRequest(BaseModel):
-    email: str = Field(..., description="Verified Google account email")
+    email: Optional[str] = Field(None, description="Optional client hint; backend always uses verified token email")
     full_name: Optional[str] = Field(None, description="Google profile name")
-    id_token: Optional[str] = Field(None, description="Google OAuth ID token or client token")
+    id_token: Optional[str] = Field(None, description="Google OAuth ID token")
 
 
 class UserResponse(BaseModel):

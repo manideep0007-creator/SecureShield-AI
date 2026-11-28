@@ -23,6 +23,10 @@ val prodBaseUrl = System.getenv("PROD_BASE_URL")
     ?: localProperties.getProperty("PROD_BASE_URL")
     ?: defaultProdUrl
 
+val googleWebClientId = (System.getenv("GOOGLE_WEB_CLIENT_ID")
+    ?: localProperties.getProperty("GOOGLE_WEB_CLIENT_ID")
+    ?: "").trim()
+
 android {
     namespace = "com.secureshield.ai"
     compileSdk = 34
@@ -35,6 +39,7 @@ android {
         versionName = "1.0.5"
         
         buildConfigField("String", "BASE_URL", "\"${devBaseUrl}\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId}\"")
     }
 
     signingConfigs {
@@ -59,6 +64,7 @@ android {
         debug {
             signingConfig = signingConfigs.getByName("debug")
             buildConfigField("String", "BASE_URL", "\"${devBaseUrl}\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId}\"")
         }
         release {
             val releaseConfig = signingConfigs.getByName("release")

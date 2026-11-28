@@ -24,22 +24,22 @@ auth_router = APIRouter(prefix="/api/auth", tags=["Authentication & User Managem
 
 async def verify_google_id_token(
     id_token: Optional[str],
-    client_supplied_email: str
-) -> Tuple[bool, Optional[str], Optional[str], Optional[str]]:
+    client_supplied_email: Optional[str] = None
+) -> Tuple[bool, Optional[str], Optional[str], Optional[str], Optional[str]]:
     """
     Cryptographically verifies Google ID Token with Google OAuth2 servers.
-    Validates signature, issuer, audience, expiration, and extracts the verified email and name.
+    Validates signature, issuer, audience, expiration, subject (sub), and verified email.
     Never trusts client-supplied email without cryptographic token validation.
-    Returns: (is_valid, error_message, verified_email, verified_name)
+    Returns: (is_valid, error_message, verified_sub, verified_email, verified_name)
     """
     if not id_token or not id_token.strip():
-        return False, "Google ID token is required.", None, None
+        return False, "Google ID token is required.", None, None, None
 
     # Server configuration check: GOOGLE_CLIENT_ID must be configured
     configured_aud = settings.GOOGLE_CLIENT_ID
     if not configured_aud or not configured_aud.strip():
         logger.error("Google ID token verification failed: GOOGLE_CLIENT_ID is not configured on the server.")
-        return False, "Server misconfiguration: Google OAuth client ID is not configured.", None, None
+        return False, "Server misconfiguration: Google OAuth client ID is not configured.", None, None, None
 
     clean_token = id_token.strip()
 
@@ -50,59 +50,60 @@ async def verify_google_id_token(
                 params={"id_token": clean_token}
             )
             if resp.status_code != 200:
-                return False, "Google ID token signature or token validation rejected by Google servers.", None, None
+                return False, "Google ID token signature or token validation rejected by Google servers.", None, None, None
 
             token_data = resp.json()
 
             # 1. Validate issuer
             issuer = token_data.get("iss", "")
             if issuer not in ("accounts.google.com", "https://accounts.google.com"):
-                return False, f"Untrusted token issuer: {issuer}", None, None
+                return False, f"Untrusted token issuer: {issuer}", None, None, None
 
             # 2. Validate audience against configured client ID. Never skip audience validation.
             aud = token_data.get("aud")
             if not aud or aud.strip() != configured_aud.strip():
-                return False, "Google ID token audience does not match configured Google Client ID.", None, None
+                return False, "Google ID token audience does not match configured Google Client ID.", None, None, None
 
             # 3. Validate expiration with 60s clock skew allowance
             exp = token_data.get("exp")
             if not exp or int(exp) < int(time.time()) - 60:
-                return False, "Google ID token has expired.", None, None
+                return False, "Google ID token has expired.", None, None, None
 
             # 4. Validate email verification
             email_verified = token_data.get("email_verified")
             if str(email_verified).lower() not in ("true", "1"):
-                return False, "Google account email is not verified.", None, None
+                return False, "Google account email is not verified.", None, None, None
 
             # 5. Validate subject identifier (unique user ID in Google)
             sub = token_data.get("sub")
             if not sub or not str(sub).strip():
-                return False, "Google token is missing a valid subject identifier (sub).", None, None
+                return False, "Google token is missing a valid subject identifier (sub).", None, None, None
+            verified_sub = str(sub).strip()
 
             # 6. Validate issued-at timestamp (prevent future tokens)
             iat = token_data.get("iat")
             if iat:
                 try:
                     if int(iat) > int(time.time()) + 120:
-                        return False, "Google ID token issued in the future.", None, None
+                        return False, "Google ID token issued in the future.", None, None, None
                 except (ValueError, TypeError):
                     pass
 
             # 7. Extract verified identity directly from token claims
             verified_email = token_data.get("email", "").strip().lower()
             if not verified_email:
-                return False, "Google token does not contain a valid email claim.", None, None
+                return False, "Google token does not contain a valid email claim.", None, None, None
 
             # 8. Prevent client from claiming an email that doesn't match the token
             if client_supplied_email and client_supplied_email.strip().lower() != verified_email:
-                return False, "Supplied email does not match verified Google token identity.", None, None
+                return False, "Supplied email does not match verified Google token identity.", None, None, None
 
             verified_name = token_data.get("name") or token_data.get("given_name")
-            return True, None, verified_email, verified_name
+            return True, None, verified_sub, verified_email, verified_name
 
     except Exception as exc:
-        logger.error("Google token verification service error: %s", exc)
-        return False, "Could not contact Google identity verification service.", None, None
+        logger.error("Google token verification service error: %s", type(exc).__name__)
+        return False, "Could not contact Google identity verification service.", None, None, None
 
 
 def extract_token(
@@ -207,12 +208,12 @@ async def google_auth(payload: GoogleAuthRequest):
     - Never trusts an unverified client-supplied email.
     - Implements secure account linking for existing accounts.
     """
-    is_valid, error_msg, verified_email, verified_name = await verify_google_id_token(
+    is_valid, error_msg, verified_sub, verified_email, verified_name = await verify_google_id_token(
         payload.id_token,
         payload.email
     )
 
-    if not is_valid or not verified_email:
+    if not is_valid or not verified_email or not verified_sub:
         raise HTTPException(
             status_code=401,
             detail={
@@ -221,18 +222,29 @@ async def google_auth(payload: GoogleAuthRequest):
             }
         )
 
-    # Use verified email and display name from token
-    user, status_msg = authenticate_or_create_google_user(
-        email=verified_email,
-        full_name=verified_name or payload.full_name or "",
-        google_id=payload.id_token
-    )
+    # Use verified subject (sub), email, and display name from token
+    try:
+        user, status_msg = authenticate_or_create_google_user(
+            email=verified_email,
+            full_name=verified_name or payload.full_name or "",
+            google_sub=verified_sub,
+        )
+    except ValueError as exc:
+        if "account_linking_required" in str(exc):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "account_linking_required",
+                    "message": "An account with this email already exists. Please sign in with Email & Password."
+                }
+            )
+        raise HTTPException(status_code=400, detail="Google authentication could not be completed.")
 
     token = create_session(user["user_id"])
     friendly_msg = (
-        "Google account verified. Private vault initialized."
+        "Account created successfully."
         if status_msg == "auto_created"
-        else "Google sign in verified."
+        else "Welcome back."
     )
     return AuthResponse(
         status=status_msg,

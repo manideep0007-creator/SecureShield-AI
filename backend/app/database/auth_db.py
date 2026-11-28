@@ -79,12 +79,20 @@ def init_auth_db() -> None:
                 password_hash TEXT,
                 full_name TEXT NOT NULL,
                 provider TEXT NOT NULL DEFAULT 'local',
+                google_sub TEXT,
                 db_file TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 last_login_at TEXT NOT NULL
             )
         """)
+        cursor.execute("PRAGMA table_info(users)")
+        existing_cols = {row[1] for row in cursor.fetchall()}
+        if "google_sub" not in existing_cols:
+            cursor.execute("ALTER TABLE users ADD COLUMN google_sub TEXT")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)")
+        cursor.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL"
+        )
 
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS sessions (
@@ -323,18 +331,35 @@ def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def get_user_by_google_sub(google_sub: str) -> Optional[Dict[str, Any]]:
+    init_auth_db()
+    clean_sub = (google_sub or "").strip()
+    if not clean_sub:
+        return None
+    with get_db_connection(get_auth_db_path()) as conn:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM users WHERE google_sub = ?", (clean_sub,))
+        row = cursor.fetchone()
+        if row:
+            return dict(row)
+    return None
+
+
 def create_user(
     email: str,
     password: Optional[str] = None,
     full_name: str = "",
-    provider: str = "local"
+    provider: str = "local",
+    google_sub: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Creates a new user record atomically.
-    Raises ValueError('user_already_exists') if email is already taken.
+    Raises ValueError('user_already_exists') if email or google_sub is already taken.
     """
     init_auth_db()
     clean_email = email.strip().lower()
+    clean_sub = google_sub.strip() if google_sub and google_sub.strip() else None
     user_id = f"usr_{secrets.token_hex(12)}"
     now = get_current_iso_timestamp()
     pwd_hash = hash_password(password) if password else None
@@ -347,9 +372,9 @@ def create_user(
         with get_db_connection(get_auth_db_path()) as conn:
             cursor = conn.cursor()
             cursor.execute("""
-                INSERT INTO users (user_id, email, password_hash, full_name, provider, db_file, created_at, last_login_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (user_id, clean_email, pwd_hash, display_name, provider, db_path, now, now))
+                INSERT INTO users (user_id, email, password_hash, full_name, provider, google_sub, db_file, created_at, last_login_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (user_id, clean_email, pwd_hash, display_name, provider, clean_sub, db_path, now, now))
             conn.commit()
     except sqlite3.IntegrityError:
         raise ValueError("user_already_exists")
@@ -359,6 +384,7 @@ def create_user(
         "email": clean_email,
         "full_name": display_name,
         "provider": provider,
+        "google_sub": clean_sub,
         "db_file": db_path,
         "created_at": now,
         "last_login_at": now
@@ -415,42 +441,81 @@ def authenticate_or_auto_register(
 def authenticate_or_create_google_user(
     email: str,
     full_name: str = "",
-    google_id: Optional[str] = None
+    google_sub: Optional[str] = None,
+    google_id: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], str]:
     """
-    Authenticates an existing user via Google, or provisions a new Google account.
-    If the account previously existed with local provider, safely links Google.
+    Authenticates an existing Google user by stable Google `sub` (or provisions a new one atomically).
+    Never silently links an existing email/password ('local') account solely because emails match.
     """
+    init_auth_db()
     clean_email = email.strip().lower()
-    user = get_user_by_email(clean_email)
+    effective_sub = (google_sub or google_id or "").strip() or None
     now = get_current_iso_timestamp()
-
-    if user:
-        # Secure account linking / update last login
-        updated_provider = user.get("provider", "local")
-        if updated_provider == "local":
-            updated_provider = "both"
-
-        with get_db_connection(get_auth_db_path()) as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                "UPDATE users SET last_login_at = ?, provider = ? WHERE user_id = ?",
-                (now, updated_provider, user["user_id"])
-            )
-            conn.commit()
-        user["last_login_at"] = now
-        user["provider"] = updated_provider
-        return user, "authenticated"
-
-    # Provision new Google user
     display_name = full_name.strip() if full_name and full_name.strip() else clean_email.split("@")[0].capitalize()
-    new_user = create_user(
-        email=clean_email,
-        password=None,
-        full_name=display_name,
-        provider="google"
-    )
-    return new_user, "auto_created"
+
+    with get_db_connection(get_auth_db_path()) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+
+        # 1. Primary lookup by stable Google subject identifier (sub)
+        if effective_sub:
+            cursor.execute("SELECT * FROM users WHERE google_sub = ?", (effective_sub,))
+            row = cursor.fetchone()
+            if row:
+                user = dict(row)
+                cursor.execute(
+                    "UPDATE users SET last_login_at = ? WHERE user_id = ?",
+                    (now, user["user_id"]),
+                )
+                user["last_login_at"] = now
+                return user, "authenticated"
+
+        # 2. Check existing user by email
+        cursor.execute("SELECT * FROM users WHERE LOWER(email) = ?", (clean_email,))
+        email_row = cursor.fetchone()
+        if email_row:
+            existing = dict(email_row)
+            if existing.get("provider") == "local" and not existing.get("google_sub"):
+                # Do not silently link local email/password accounts solely on email match
+                raise ValueError("account_linking_required")
+
+            # Existing Google account (e.g. legacy row before google_sub migration)
+            if effective_sub and not existing.get("google_sub"):
+                cursor.execute(
+                    "UPDATE users SET last_login_at = ?, google_sub = ? WHERE user_id = ?",
+                    (now, effective_sub, existing["user_id"]),
+                )
+                existing["google_sub"] = effective_sub
+            else:
+                cursor.execute(
+                    "UPDATE users SET last_login_at = ? WHERE user_id = ?",
+                    (now, existing["user_id"]),
+                )
+            existing["last_login_at"] = now
+            return existing, "authenticated"
+
+        # 3. Atomically create new Google user inside the IMMEDIATE transaction
+        user_id = f"usr_{secrets.token_hex(12)}"
+        db_path = init_user_isolated_db(user_id)
+        cursor.execute(
+            """
+            INSERT INTO users (user_id, email, password_hash, full_name, provider, google_sub, db_file, created_at, last_login_at)
+            VALUES (?, ?, NULL, ?, 'google', ?, ?, ?, ?)
+            """,
+            (user_id, clean_email, display_name, effective_sub, db_path, now, now),
+        )
+        return {
+            "user_id": user_id,
+            "email": clean_email,
+            "full_name": display_name,
+            "provider": "google",
+            "google_sub": effective_sub,
+            "db_file": db_path,
+            "created_at": now,
+            "last_login_at": now,
+        }, "auto_created"
 
 
 def create_session(user_id: str, duration_seconds: int = 30 * 86400) -> str:
