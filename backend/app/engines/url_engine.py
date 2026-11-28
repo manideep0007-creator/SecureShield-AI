@@ -1,11 +1,12 @@
 import re
 import math
 import asyncio
+import unicodedata
 import httpx
 import asyncwhois
 import tldextract
 from datetime import datetime, timezone
-from urllib.parse import urlparse, parse_qsl
+from urllib.parse import urlparse, parse_qsl, unquote
 from app.config.config import settings
 from app.engines.base_engine import BaseEngine
 from app.engines.registry import engine_registry
@@ -33,6 +34,137 @@ AUTHENTIC_BRAND_DOMAINS = {
 
 TARGET_BRANDS = list(AUTHENTIC_BRAND_DOMAINS.keys())
 
+CONFUSABLE_CHAR_MAP = {
+    # Cyrillic confusables
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c",
+    "\u0443": "y", "\u0445": "x", "\u0456": "i", "\u0458": "j", "\u0455": "s",
+    "\u04bb": "h", "\u0501": "d", "\u0432": "b", "\u043d": "h", "\u043a": "k",
+    "\u043c": "m", "\u0442": "t",
+    # Greek confusables
+    "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p", "\u03b9": "i",
+    "\u03ba": "k", "\u03bd": "v", "\u03c4": "t", "\u03c5": "u", "\u03c7": "x",
+    # Latin/extended confusables
+    "\u0131": "i", "\u0261": "g", "\u00e5": "a", "\u00e0": "a", "\u00e1": "a",
+    "\u00e2": "a", "\u00e4": "a", "\u00e9": "e", "\u00e8": "e", "\u00ea": "e",
+    "\u00eb": "e", "\u00ed": "i", "\u00ec": "i", "\u00ee": "i", "\u00ef": "i",
+    "\u00f3": "o", "\u00f2": "o", "\u00f4": "o", "\u00f6": "o", "\u00f8": "o",
+    "\u00fa": "u", "\u00f9": "u", "\u00fb": "u", "\u00fc": "u", "\u0142": "l",
+}
+
+REDIRECT_QUERY_KEYS = frozenset({
+    "url", "redirect", "redirect_url", "redirect_uri", "next", "dest",
+    "destination", "target", "continue", "return", "return_to", "q", "u", "link",
+})
+
+DANGEROUS_DOWNLOAD_EXTENSIONS = (".exe", ".apk", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".msi", ".jar")
+
+
+def _normalize_idn_hostname(hostname: str) -> str:
+    """Normalizes Punycode/IDN hostnames to NFKC lowercase Unicode."""
+    clean = (hostname or "").strip().lower().rstrip(".")
+    if not clean:
+        return ""
+    try:
+        if "xn--" in clean:
+            clean = clean.encode("ascii").decode("idna")
+    except Exception:
+        pass
+    return unicodedata.normalize("NFKC", clean).lower()
+
+
+def _to_confusable_skeleton(text: str) -> str:
+    return "".join(CONFUSABLE_CHAR_MAP.get(ch, ch) for ch in text.lower())
+
+
+def _char_script(ch: str) -> str | None:
+    if not ch.isalpha():
+        return None
+    if ord(ch) < 128:
+        return "LATIN"
+    name = unicodedata.name(ch, "")
+    for script in ("LATIN", "CYRILLIC", "GREEK", "HAN", "HIRAGANA", "KATAKANA", "HANGUL", "ARABIC", "HEBREW"):
+        if script in name:
+            return script
+    return "OTHER"
+
+
+def _edit_distance_le_2(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if abs(len(a) - len(b)) > 2:
+        return 3
+    dp = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        new_dp = [i]
+        for j, cb in enumerate(b, 1):
+            cost = 0 if ca == cb else 1
+            new_dp.append(min(new_dp[-1] + 1, dp[j] + 1, dp[j - 1] + cost))
+        dp = new_dp
+    return dp[-1]
+
+
+def _analyze_idn_homograph(hostname: str, root_domain: str) -> tuple[bool, str | None, str]:
+    """
+    Distinguishes legitimate internationalized domains from homograph/confusable attacks.
+    Returns: (is_homograph_attack, impersonated_brand, reason_detail)
+    """
+    raw_host = (hostname or "").strip().lower().rstrip(".")
+    has_punycode_or_non_ascii = raw_host.startswith("xn--") or ".xn--" in raw_host or any(ord(c) > 127 for c in raw_host)
+    if not has_punycode_or_non_ascii:
+        return False, None, ""
+
+    normalized_host = _normalize_idn_hostname(raw_host)
+    labels = [lbl for lbl in normalized_host.split(".") if lbl]
+
+    # 1. Mixed-script label detection (e.g. Latin + Cyrillic in the same label)
+    for label in labels:
+        scripts = {s for s in (_char_script(c) for c in label) if s is not None}
+        if len(scripts) > 1:
+            skeleton = _to_confusable_skeleton(normalized_host)
+            return True, None, f"Mixed-script Unicode label detected in '{normalized_host}' (skeleton: '{skeleton}')."
+
+    # 2. Confusable character / brand skeleton comparison
+    has_confusable_char = any(ch in CONFUSABLE_CHAR_MAP for ch in normalized_host)
+    skeleton_host = _to_confusable_skeleton(normalized_host)
+    skeleton_root = _to_confusable_skeleton(_normalize_idn_hostname(root_domain) if root_domain else normalized_host)
+
+    for brand, authentic_domains in AUTHENTIC_BRAND_DOMAINS.items():
+        if root_domain.lower() in authentic_domains:
+            continue
+        for auth_dom in authentic_domains:
+            auth_label = auth_dom.split(".")[0]
+            skel_label = skeleton_root.split(".")[0] if skeleton_root else skeleton_host.split(".")[0]
+            if skeleton_root == auth_dom or brand in skeleton_host:
+                return True, brand, f"IDN/confusable domain '{normalized_host}' visually impersonates '{brand}'."
+            max_dist = 2 if (len(auth_label) >= 6 and len(skel_label) >= 6) else 1
+            if has_confusable_char and len(auth_label) >= 5 and _edit_distance_le_2(skel_label, auth_label) <= max_dist:
+                return True, brand, f"Confusable IDN domain '{normalized_host}' closely resembles '{auth_dom}'."
+
+    # 3. Non-Latin script (e.g. pure Cyrillic/Greek) with confusable characters mapped to a brand
+    if has_confusable_char:
+        non_latin_confusables = any(ord(c) > 0x024F and c in CONFUSABLE_CHAR_MAP for c in normalized_host)
+        if non_latin_confusables:
+            return True, None, f"Domain '{normalized_host}' contains Cyrillic/Greek homoglyph characters."
+
+    # Otherwise: legitimate single-script IDN (e.g. münchen.de, café.fr, 日本.jp)
+    return False, None, ""
+
+
+def _detect_suspicious_redirect_param(url: str, root_domain: str) -> str | None:
+    """Detects external redirect URLs embedded in query parameters."""
+    parsed = urlparse(url)
+    if not parsed.query:
+        return None
+    for key, val in parse_qsl(parsed.query, keep_blank_values=False):
+        if key.lower() in REDIRECT_QUERY_KEYS or "http://" in val.lower() or "https://" in val.lower():
+            decoded = unquote(val).strip()
+            if decoded.startswith(("http://", "https://", "//")):
+                target_host = (urlparse(decoded if not decoded.startswith("//") else f"https:{decoded}").hostname or "").lower()
+                if target_host and target_host != root_domain.lower() and not target_host.endswith(f".{root_domain.lower()}"):
+                    return decoded
+    return None
+
+
 def lexical_heuristics(url: str, is_whitelisted: bool = False, root_domain: str = "") -> dict:
     """Analyze URL string for suspicious patterns."""
     score = 0.0
@@ -42,6 +174,7 @@ def lexical_heuristics(url: str, is_whitelisted: bool = False, root_domain: str 
     # Pre-parse URL
     parsed = urlparse(url)
     hostname = parsed.hostname or ""
+    normalized_host = _normalize_idn_hostname(hostname)
     path = parsed.path or ""
     
     # 1. IP-based host
@@ -70,27 +203,38 @@ def lexical_heuristics(url: str, is_whitelisted: bool = False, root_domain: str 
         
     # 5. URL Shorteners
     shorteners = ["bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "cli.gs"]
-    if any(s in hostname for s in shorteners):
-        flags.append("url_shortener") # doesn't necessarily add malice, but noted
+    if any(hostname == s or hostname.endswith(f".{s}") for s in shorteners):
+        flags.append("url_shortener")
 
-    # Homograph / IDN / Punycode Attacks
-    has_punycode = hostname.startswith("xn--") or ".xn--" in hostname or any(ord(c) > 127 for c in hostname)
-    if has_punycode and not is_whitelisted:
+    # Homograph / IDN / Punycode Attacks (distinguishing legitimate IDNs from homograph spoofing)
+    is_homograph, homograph_brand, homograph_reason = _analyze_idn_homograph(hostname, root_domain)
+    if is_homograph and not is_whitelisted:
         score += 0.70
         flags.append("homograph_punycode_attack")
         evidence.append(EvidenceItem(
             key="HOMOGRAPH_ATTACK",
-            value=hostname,
-            description="Domain uses Punycode (IDN) or non-ASCII characters to deceive visual inspection."
+            value=normalized_host or hostname,
+            description=homograph_reason or "Domain uses confusable Unicode/Punycode characters to deceive visual inspection."
         ))
+        if homograph_brand:
+            flags.append("brand_impersonation_spoofing")
+            evidence.append(EvidenceItem(
+                key="BRAND_SPOOFING",
+                value=homograph_brand,
+                description=f"IDN homograph impersonation of brand '{homograph_brand}'."
+            ))
 
-    # Brand Impersonation / Subdomain Nesting Spoofing
+    # Brand Impersonation / Subdomain Nesting Spoofing (normalized hostname only, never URL path)
     if not is_whitelisted and root_domain:
-        lower_host = hostname.lower()
-        lower_path = path.lower()
+        lower_host = normalized_host or hostname.lower()
+        host_tokens = set(re.split(r"[.-]+", lower_host))
         matched_brand = None
         for brand, authentic_domains in AUTHENTIC_BRAND_DOMAINS.items():
-            if (brand in lower_host or brand in lower_path) and (root_domain.lower() not in authentic_domains):
+            if root_domain.lower() in authentic_domains:
+                continue
+            if brand in host_tokens or any(
+                (brand in label and len(brand) >= 5) for label in lower_host.split(".")[:-1]
+            ) or brand in _to_confusable_skeleton(lower_host.split(".")[0]):
                 matched_brand = brand
                 break
         if matched_brand:
@@ -99,12 +243,56 @@ def lexical_heuristics(url: str, is_whitelisted: bool = False, root_domain: str 
             evidence.append(EvidenceItem(
                 key="BRAND_SPOOFING",
                 value=matched_brand,
-                description=f"Deceptive impersonation of brand '{matched_brand}' detected on untrusted destination '{root_domain}'."
+                description=f"Deceptive impersonation of brand '{matched_brand}' detected in hostname '{lower_host}'."
             ))
 
-    # If domain is verified on whitelist without severe evasion, suppress generic structural penalties
-    if is_whitelisted and "ip_based_host" not in flags and "at_symbol_present" not in flags:
+    # Suspicious external redirect query parameters (applies even on whitelisted domains)
+    redirect_target = _detect_suspicious_redirect_param(url, root_domain or hostname)
+    if redirect_target:
+        score += 0.45
+        flags.append("suspicious_external_redirect")
+        evidence.append(EvidenceItem(
+            key="EXTERNAL_REDIRECT",
+            value=redirect_target,
+            description=f"URL contains an external redirect parameter pointing to '{redirect_target}'."
+        ))
+
+    # Dangerous executable download path (applies even on whitelisted domains)
+    lower_path = path.lower()
+    if any(lower_path.endswith(ext) for ext in DANGEROUS_DOWNLOAD_EXTENSIONS):
+        score += 0.35
+        flags.append("dangerous_download_extension")
+        evidence.append(EvidenceItem(
+            key="DANGEROUS_DOWNLOAD",
+            value=path,
+            description="URL path points directly to an executable or script payload."
+        ))
+
+    # Open Redirect Signature (Double Slash in path)
+    idx = url.find("//", url.find("://") + 3) if "://" in url else url.find("//")
+    if idx != -1:
+        score += 0.25 if is_whitelisted else 0.0
+        flags.append("double_slash_redirect")
+        evidence.append(EvidenceItem(
+            key="DOUBLE_SLASH_REDIRECT",
+            value=idx,
+            description=f"Double-slash redirect artifact detected at index {idx}."
+        ))
+
+    # If domain is verified on whitelist AND has no suspicious evasion/redirect/payload indicators
+    has_whitelisted_evasion = any(
+        f in flags for f in (
+            "ip_based_host",
+            "at_symbol_present",
+            "suspicious_external_redirect",
+            "dangerous_download_extension",
+            "double_slash_redirect",
+        )
+    )
+    if is_whitelisted and not has_whitelisted_evasion:
         return {"lexical_score": 0.0, "lexical_flags": flags, "evidence": evidence}
+    if is_whitelisted and has_whitelisted_evasion:
+        return {"lexical_score": min(score, 1.0), "lexical_flags": flags, "evidence": evidence}
 
     # --- Core Lexical & Host Features for Untrusted Domains ---
 
@@ -340,9 +528,11 @@ class URLEngine(BaseEngine):
         except Exception:
             pass
 
-        is_whitelisted = threat_store.is_whitelisted_domain(url)
-        if not is_whitelisted and root_domain:
-            is_whitelisted = threat_store.is_whitelisted_domain(root_domain)
+        is_whitelisted = False
+        if not threat_match:
+            is_whitelisted = threat_store.is_whitelisted_domain(url)
+            if not is_whitelisted and root_domain:
+                is_whitelisted = threat_store.is_whitelisted_domain(root_domain)
 
         heuristics = lexical_heuristics(url, is_whitelisted=is_whitelisted, root_domain=root_domain)
         gsb_result = await check_google_safe_browsing(url)
@@ -350,6 +540,16 @@ class URLEngine(BaseEngine):
         lexical = heuristics["lexical_score"]
         gsb = gsb_result["gsb_score"]
         
+        has_whitelisted_evasion = any(
+            f in heuristics["lexical_flags"]
+            for f in (
+                "ip_based_host",
+                "at_symbol_present",
+                "suspicious_external_redirect",
+                "dangerous_download_extension",
+                "double_slash_redirect",
+            )
+        )
         if threat_match:
             # Verified malicious in global threat intelligence database
             combined_score = 1.0
@@ -366,8 +566,8 @@ class URLEngine(BaseEngine):
         elif gsb > 0:
             combined_score = lexical * 0.4 + gsb * 0.6
             confidence_level = 0.80
-        elif is_whitelisted and "ip_based_host" not in heuristics["lexical_flags"] and "at_symbol_present" not in heuristics["lexical_flags"]:
-            # Verified top trusted destination without severe evasion signs
+        elif is_whitelisted and not has_whitelisted_evasion:
+            # Verified top trusted destination without evasion/redirect/payload signs
             combined_score = 0.0
             confidence_level = 0.95
         else:

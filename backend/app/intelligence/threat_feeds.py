@@ -270,29 +270,41 @@ class ThreatFeedStore:
         return None
 
     def is_whitelisted_domain(self, domain_or_url: str) -> bool:
-        """Check if domain is on verified top trusted whitelist."""
+        """
+        Check if domain is on verified top trusted whitelist using exact hostname
+        and registered-domain boundaries. Known malicious URLs/domains are never whitelisted.
+        """
         if not domain_or_url:
             return False
+        if self.lookup_url(domain_or_url):
+            return False
+
         domain = domain_or_url
         if "://" in domain_or_url:
             domain = urlparse(domain_or_url).hostname or ""
-        clean_domain = domain.strip().lower()
+        clean_domain = domain.strip().lower().rstrip(".")
+        if not clean_domain:
+            return False
 
-        with self._connection() as conn:
-            row = conn.execute(
-                "SELECT domain FROM whitelist_domains WHERE domain = ?",
-                (clean_domain,)
-            ).fetchone()
-            if row:
-                return True
-
-            # Match parent domain (e.g., sub.google.com -> google.com)
+        candidates = [clean_domain]
+        try:
+            import tldextract
+            ext = tldextract.extract(clean_domain)
+            registered = ext.top_domain_under_public_suffix
+            if registered and registered not in candidates:
+                candidates.append(registered.lower())
+        except Exception:
             parts = clean_domain.split(".")
             if len(parts) > 2:
                 parent = ".".join(parts[-2:])
+                if parent not in candidates:
+                    candidates.append(parent)
+
+        with self._connection() as conn:
+            for candidate in candidates:
                 row = conn.execute(
                     "SELECT domain FROM whitelist_domains WHERE domain = ?",
-                    (parent,)
+                    (candidate,)
                 ).fetchone()
                 if row:
                     return True

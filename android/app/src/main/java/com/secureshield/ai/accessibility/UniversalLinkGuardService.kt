@@ -1,18 +1,8 @@
 package com.secureshield.ai.accessibility
 
 import android.accessibilityservice.AccessibilityService
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.view.accessibility.AccessibilityEvent
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
-import com.secureshield.ai.ScanHistoryActivity
-import com.secureshield.ai.GuardianInterceptActivity
 import com.secureshield.ai.background.ProcessedMessageStore
 import com.secureshield.ai.history.ScanHistoryRepository
 import com.secureshield.ai.network.ApiClient
@@ -354,33 +344,6 @@ class UniversalLinkGuardService : AccessibilityService() {
             sourcePackage,
             targetDisplay
         )
-    }
-
-    private fun sendThreatNotification(
-        scanResult: UnifiedScanResponse,
-        sourcePackage: String,
-        targetDisplay: String
-    ) {
-        handleScanVerdict(scanResult, sourcePackage, targetDisplay)
-    }
-
-    private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                NOTIFICATION_CHANNEL_ID,
-                "SecureShield Alerts",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "High-priority instant alerts for detected security threats"
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 250, 150, 250)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setShowBadge(true)
-                setBypassDnd(true)
-            }
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
-        }
     }
 }
 

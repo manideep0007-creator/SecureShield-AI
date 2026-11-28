@@ -1,10 +1,6 @@
 package com.secureshield.ai.background
 
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.google.android.gms.auth.api.signin.GoogleSignIn
@@ -73,55 +69,46 @@ class ThreatAlertWorker(
             }
 
             override fun notifyThreat(classification: String, score: Float, action: String, scanId: String) {
-                sendThreatNotification(classification, score, action, scanId)
+                val syntheticResponse = UnifiedScanResponse(
+                    scan_id = scanId,
+                    status = "completed",
+                    results = emptyList(),
+                    total_engines = 1,
+                    completed_engines = 1,
+                    skipped_engines = 0,
+                    risk_assessment = com.secureshield.ai.network.RiskAssessment(
+                        risk_score = score,
+                        classification = classification,
+                        confidence = 0.85f,
+                        contributing_engines = listOf("gmail_background_scanner"),
+                        ignored_engines = emptyList(),
+                        flags = listOf("background_threat_alert"),
+                        evidence = emptyList(),
+                        reasons = listOf(action),
+                        recommended_action = action
+                    ),
+                    risk_score = score,
+                    classification = classification,
+                    warnings = emptyList()
+                )
+                com.secureshield.ai.notification.SmartNotificationManager.handleScanVerdict(
+                    applicationContext,
+                    syntheticResponse,
+                    "com.google.android.gm",
+                    scanId
+                )
+            }
+
+            override fun notifyScanResult(result: UnifiedScanResponse, target: String) {
+                com.secureshield.ai.notification.SmartNotificationManager.handleScanVerdict(
+                    applicationContext,
+                    result,
+                    "com.google.android.gm",
+                    target
+                )
             }
         })
 
         if (success) Result.success() else Result.retry()
-    }
-
-    private fun sendThreatNotification(classification: String, riskScore: Float, recommendedAction: String, scanId: String) {
-        try {
-            val threatId = com.secureshield.ai.notification.SmartNotificationManager.computeThreatFingerprint(scanId, classification)
-            if (com.secureshield.ai.notification.SmartNotificationManager.isDuplicateOrInCooldown(
-                    applicationContext,
-                    threatId,
-                    com.secureshield.ai.notification.SmartNotificationManager.NotificationTier.CRITICAL_ALERT
-                )
-            ) {
-                return
-            }
-
-            val intent = Intent(applicationContext, com.secureshield.ai.ScanHistoryActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra("scan_id", scanId)
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                applicationContext, scanId.hashCode(), intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val safeMessage = "Threat detected (score: ${riskScore.toInt()}). $recommendedAction"
-
-            val builder = NotificationCompat.Builder(applicationContext, "SS_ALERTS")
-                .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                .setContentTitle("🚨 Potential $classification detected")
-                .setContentText(safeMessage)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(safeMessage))
-                .setContentIntent(pendingIntent)
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(NotificationCompat.CATEGORY_ALARM)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setDefaults(NotificationCompat.DEFAULT_ALL)
-                .setVibrate(longArrayOf(0, 250, 150, 250))
-                .setFullScreenIntent(pendingIntent, true)
-                .setOnlyAlertOnce(false)
-                .setAutoCancel(true)
-            
-            val notificationId = scanId.hashCode()
-            NotificationManagerCompat.from(applicationContext).notify(notificationId, builder.build())
-        } catch (e: SecurityException) {
-            // Missing notification permission, fail gracefully
-        }
     }
 }

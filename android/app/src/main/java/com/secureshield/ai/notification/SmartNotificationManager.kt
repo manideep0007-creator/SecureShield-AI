@@ -1,16 +1,18 @@
 package com.secureshield.ai.notification
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.secureshield.ai.GuardianInterceptActivity
-import com.secureshield.ai.R
 import com.secureshield.ai.network.UnifiedScanResponse
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -19,14 +21,15 @@ import java.util.concurrent.ConcurrentHashMap
  * Centralized Smart Threat Alert Decision & Notification System.
  *
  * Implements strict security notification policy:
- * - SAFE: Never sends a threat notification.
+ * - SAFE: Never sends a threat notification (distinguishes verified safe from incomplete offline scans).
  * - LOW RISK: Never sends a threat notification.
- * - MEDIUM RISK: In-app warning only; no unsolicited push notification.
+ * - MEDIUM RISK / UNCERTAIN FALLBACK: In-app warning only; no unsolicited push notification.
  * - HIGH RISK: Sends a security warning with corroborated threat evidence.
  * - CRITICAL / CONFIRMED MALICIOUS: Sends an immediate high-priority security notification.
  *
- * Prevents notification spam via persistent deduplication, threat ID fingerprinting,
- * and intelligent alert cooldown windows.
+ * Prevents notification spam via persistent deduplication, SHA-256 threat fingerprinting,
+ * target-level cross-classification deduplication, and 15-minute alert cooldown windows.
+ * Cooldown timestamps are recorded ONLY after NotificationManagerCompat.notify() succeeds.
  */
 object SmartNotificationManager {
 
@@ -35,6 +38,9 @@ object SmartNotificationManager {
     private const val KEY_PREFIX_TIMESTAMP = "threat_ts_"
     private const val KEY_PREFIX_SEVERITY = "threat_sev_"
     private const val ALERT_COOLDOWN_MILLIS = 15 * 60 * 1000L // 15-minute cooldown for identical threat
+    private const val MIN_CRITICAL_CONFIDENCE = 0.50f
+    private const val MIN_FALLBACK_CRITICAL_CONFIDENCE = 0.75f
+    private const val MIN_FALLBACK_WARNING_CONFIDENCE = 0.55f
 
     private val inMemoryCooldown = ConcurrentHashMap<String, Long>()
     private val inMemoryTier = ConcurrentHashMap<String, NotificationTier>()
@@ -52,82 +58,137 @@ object SmartNotificationManager {
         val priority: Int,
         val title: String,
         val summary: String,
-        val detailReason: String
+        val detailReason: String,
+        val isFallbackScan: Boolean = false
     )
 
     /**
      * Centralized policy decision function: Evaluates classification, risk score, confidence,
-     * evidence corroborated flags, and detection source reliability.
+     * scan completeness (cloud vs. on-device fallback), and corroborated threat evidence.
      */
     fun shouldSendThreatNotification(scanResult: UnifiedScanResponse): NotificationDecision {
         val classification = scanResult.classification.trim().lowercase()
         val score = scanResult.risk_score
-        val confidence = scanResult.risk_assessment.confidence
+        val confidence = scanResult.risk_assessment.confidence.coerceIn(0f, 1f)
         val flags = scanResult.risk_assessment.flags.map { it.lowercase() }
-        val isFallback = scanResult.warnings.any { it.contains("offline", ignoreCase = true) || it.contains("cloud engines were not used", ignoreCase = true) }
+        val isFallback = scanResult.warnings.any {
+            it.contains("offline", ignoreCase = true) ||
+                it.contains("cloud engines were not used", ignoreCase = true) ||
+                it.contains("fallback", ignoreCase = true)
+        } || scanResult.risk_assessment.contributing_engines.any {
+            it.contains("on_device", ignoreCase = true)
+        }
+        val isIncompleteScan = isFallback ||
+            (scanResult.total_engines > 0 && scanResult.completed_engines < scanResult.total_engines)
 
         // 1. SAFE or LOW RISK -> Strictly NO push notification
+        // Never treat an incomplete/offline scan as proof that content is safe.
         if (classification == "safe" || score < 35.0f) {
             return NotificationDecision(
                 tier = NotificationTier.NONE,
                 shouldPostNotification = false,
                 priority = NotificationCompat.PRIORITY_LOW,
-                title = "Safe",
-                summary = "Content is clean",
-                detailReason = "No threats detected."
+                title = if (isIncompleteScan) "Preliminary Local Check" else "Safe",
+                summary = if (isIncompleteScan) {
+                    "Offline check found no local indicators; cloud scan pending"
+                } else {
+                    "Content is clean"
+                },
+                detailReason = if (isIncompleteScan) {
+                    "Cloud engines were not used; treat as unverified until online scan completes."
+                } else {
+                    "No threats detected."
+                },
+                isFallbackScan = isFallback
             )
         }
 
-        // 2. High-Confidence Confirmed Malicious / Critical Threats
-        val isKnownMaliciousFeed = flags.any { it.contains("known_malicious") || it.contains("malwarebazaar") || it.contains("urlhaus") }
-        val isConfirmedMalware = classification == "malware" || flags.any { it.contains("malware_detected") || it.contains("vt_malicious") }
-        val isConfirmedPhishing = classification == "phishing" && (score >= 80.0f || isKnownMaliciousFeed || flags.any { it.contains("brand_impersonation") && it.contains("credential_harvesting") })
-
-        if (isConfirmedMalware || isConfirmedPhishing || score >= 85.0f || isKnownMaliciousFeed) {
-            val threatLabel = if (isConfirmedMalware) "Malware Threat" else "Phishing Threat"
-            val topReason = scanResult.risk_assessment.reasons.firstOrNull()
-                ?: scanResult.risk_assessment.recommended_action.ifBlank { "Confirmed active security threat detected." }
-            return NotificationDecision(
-                tier = NotificationTier.CRITICAL_ALERT,
-                shouldPostNotification = true,
-                priority = NotificationCompat.PRIORITY_MAX,
-                title = "🚨 Critical $threatLabel Intercepted",
-                summary = "${scanResult.classification} detected (Risk Score: ${score.toInt()}/100)",
-                detailReason = topReason
+        // 2. Independently confirmed threat-intelligence matches always trigger critical alerts
+        val isKnownMaliciousFeed = flags.any {
+            it.contains("known_malicious") || it.contains("malwarebazaar") || it.contains("urlhaus")
+        }
+        val isConfirmedMalware = classification == "malware" || flags.any {
+            it.contains("malware_detected") || it.contains("vt_malicious")
+        }
+        val isConfirmedPhishing = classification == "phishing" && (
+            score >= 80.0f ||
+                isKnownMaliciousFeed ||
+                flags.any { it.contains("brand_impersonation") && it.contains("credential_harvesting") }
             )
+        val hasCorroboratedEvidence = flags.size >= 2 || flags.any {
+            it.contains("homograph") ||
+                it.contains("brand_impersonation") ||
+                it.contains("double_extension") ||
+                it.contains("known_malicious")
         }
 
-        // 3. High Risk Security Warnings (Deceptive or score >= 70 with verified signals)
-        val hasCorroboratedEvidence = flags.size >= 2 || flags.any { it.contains("homograph") || it.contains("brand_impersonation") || it.contains("double_extension") }
-        if (classification == "deceptive" || (score >= 70.0f && hasCorroboratedEvidence)) {
-            val topReason = scanResult.risk_assessment.reasons.firstOrNull()
-                ?: "Multiple deceptive indicators detected."
-            return NotificationDecision(
-                tier = NotificationTier.SECURITY_WARNING,
-                shouldPostNotification = true,
-                priority = NotificationCompat.PRIORITY_HIGH,
-                title = "⚠️ Security Warning: Deceptive Activity",
-                summary = "Deceptive indicators detected (Risk Score: ${score.toInt()}/100)",
-                detailReason = topReason
-            )
+        val wantsCritical = isConfirmedMalware || isConfirmedPhishing || score >= 85.0f || isKnownMaliciousFeed
+        if (wantsCritical) {
+            val hasSufficientConfidenceForCritical = when {
+                isKnownMaliciousFeed -> true
+                isFallback -> confidence >= MIN_FALLBACK_CRITICAL_CONFIDENCE && hasCorroboratedEvidence
+                else -> confidence >= MIN_CRITICAL_CONFIDENCE
+            }
+
+            if (hasSufficientConfidenceForCritical) {
+                val threatLabel = if (isConfirmedMalware) "Malware Threat" else "Phishing Threat"
+                val topReason = scanResult.risk_assessment.reasons.firstOrNull()
+                    ?: scanResult.risk_assessment.recommended_action.ifBlank { "Confirmed active security threat detected." }
+                return NotificationDecision(
+                    tier = NotificationTier.CRITICAL_ALERT,
+                    shouldPostNotification = true,
+                    priority = NotificationCompat.PRIORITY_MAX,
+                    title = "🚨 Critical $threatLabel Intercepted",
+                    summary = "${scanResult.classification} detected (Risk Score: ${score.toInt()}/100)",
+                    detailReason = topReason,
+                    isFallbackScan = isFallback
+                )
+            }
         }
 
-        // 4. Medium Risk / Suspicious -> In-App Warning only, NO unsolicited push notification
-        // Prevents notification spam for generic login pages, university portals, or unverified links
+        // 3. High Risk Security Warnings (Deceptive or score >= 70 with corroborated signals)
+        if (classification == "deceptive" || (score >= 70.0f && hasCorroboratedEvidence) || wantsCritical) {
+            val hasSufficientConfidenceForWarning = if (isFallback) {
+                hasCorroboratedEvidence && confidence >= MIN_FALLBACK_WARNING_CONFIDENCE
+            } else {
+                hasCorroboratedEvidence || confidence >= MIN_CRITICAL_CONFIDENCE
+            }
+
+            if (hasSufficientConfidenceForWarning && (score >= 70.0f || classification == "deceptive" || wantsCritical)) {
+                val topReason = scanResult.risk_assessment.reasons.firstOrNull()
+                    ?: "Multiple deceptive indicators detected."
+                return NotificationDecision(
+                    tier = NotificationTier.SECURITY_WARNING,
+                    shouldPostNotification = true,
+                    priority = NotificationCompat.PRIORITY_HIGH,
+                    title = "⚠️ Security Warning: Deceptive Activity",
+                    summary = "Deceptive indicators detected (Risk Score: ${score.toInt()}/100)",
+                    detailReason = topReason,
+                    isFallbackScan = isFallback
+                )
+            }
+        }
+
+        // 4. Medium Risk / Suspicious / Uncertain Fallback -> In-App Warning only, NO unsolicited push notification
         val inAppReason = scanResult.risk_assessment.reasons.firstOrNull()
-            ?: "Suspicious structural indicators detected. Exercise caution."
+            ?: if (isFallback) {
+                "Uncertain local heuristic indicators detected. Verify when online."
+            } else {
+                "Suspicious structural indicators detected. Exercise caution."
+            }
         return NotificationDecision(
             tier = NotificationTier.IN_APP_ONLY,
             shouldPostNotification = false,
             priority = NotificationCompat.PRIORITY_DEFAULT,
-            title = "Caution: Unverified Content",
+            title = if (isFallback) "Caution: Unverified Local Finding" else "Caution: Unverified Content",
             summary = "Suspicious attributes detected (Score: ${score.toInt()}/100)",
-            detailReason = inAppReason
+            detailReason = inAppReason,
+            isFallbackScan = isFallback
         )
     }
 
     /**
-     * Computes a stable threat fingerprint to prevent duplicate notifications for the same URL or content.
+     * Computes a stable SHA-256 threat fingerprint to prevent duplicate notifications.
      */
     fun computeThreatFingerprint(target: String, classification: String): String {
         val normalized = target.trim().lowercase().removePrefix("https://").removePrefix("http://").removeSuffix("/")
@@ -137,45 +198,69 @@ object SmartNotificationManager {
     }
 
     /**
-     * Checks if this threat was recently notified to prevent spam.
-     * Escalated severity bypasses cooldown to ensure critical threats are never silenced.
+     * Pure read-only check: returns true if this threat is within the 15-minute cooldown
+     * at the same or higher severity tier. Does NOT mutate cooldown state.
+     */
+    @Synchronized
+    fun shouldSuppressNotification(
+        context: Context? = null,
+        threatId: String,
+        currentTier: NotificationTier,
+        now: Long = System.currentTimeMillis()
+    ): Boolean {
+        val (lastTimestamp, lastTier) = readCooldownState(context, threatId)
+
+        if (lastTimestamp <= 0L || lastTier == NotificationTier.NONE) {
+            return false
+        }
+
+        // Severity escalation always bypasses cooldown
+        if (currentTier.ordinal > lastTier.ordinal) {
+            return false
+        }
+
+        return (now - lastTimestamp) < ALERT_COOLDOWN_MILLIS
+    }
+
+    /**
+     * Legacy helper preserved for direct unit-test compatibility.
+     * For production dispatch, use handleScanVerdict() which separates decision from delivery.
      */
     @Synchronized
     fun isDuplicateOrInCooldown(context: Context? = null, threatId: String, currentTier: NotificationTier): Boolean {
         val now = System.currentTimeMillis()
-        val lastTimestamp: Long
-        val lastTier: NotificationTier
-
-        if (context != null) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            lastTimestamp = prefs.getLong(KEY_PREFIX_TIMESTAMP + threatId, 0L)
-            val lastSeverityName = prefs.getString(KEY_PREFIX_SEVERITY + threatId, null)
-            lastTier = try {
-                if (lastSeverityName != null) NotificationTier.valueOf(lastSeverityName) else NotificationTier.NONE
-            } catch (_: Exception) {
-                NotificationTier.NONE
-            }
-        } else {
-            lastTimestamp = inMemoryCooldown[threatId] ?: 0L
-            lastTier = inMemoryTier[threatId] ?: NotificationTier.NONE
-        }
-
-        // If the threat has escalated in severity (e.g. Warning -> Critical Alert), allow immediate notification
-        if (currentTier.ordinal > lastTier.ordinal) {
-            recordNotificationSent(context, threatId, currentTier, now)
-            return false
-        }
-
-        // Identical or lower severity within cooldown window -> suppress spam
-        if (now - lastTimestamp < ALERT_COOLDOWN_MILLIS) {
+        if (shouldSuppressNotification(context, threatId, currentTier, now)) {
             return true
         }
-
         recordNotificationSent(context, threatId, currentTier, now)
         return false
     }
 
-    private fun recordNotificationSent(context: Context? = null, threatId: String, tier: NotificationTier, timestamp: Long) {
+    private fun readCooldownState(context: Context?, threatId: String): Pair<Long, NotificationTier> {
+        return if (context != null) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val ts = prefs.getLong(KEY_PREFIX_TIMESTAMP + threatId, 0L)
+            val sevName = prefs.getString(KEY_PREFIX_SEVERITY + threatId, null)
+            val tier = try {
+                if (sevName != null) NotificationTier.valueOf(sevName) else NotificationTier.NONE
+            } catch (_: Exception) {
+                NotificationTier.NONE
+            }
+            ts to tier
+        } else {
+            val ts = inMemoryCooldown[threatId] ?: 0L
+            val tier = inMemoryTier[threatId] ?: NotificationTier.NONE
+            ts to tier
+        }
+    }
+
+    @Synchronized
+    fun recordNotificationSent(
+        context: Context? = null,
+        threatId: String,
+        tier: NotificationTier,
+        timestamp: Long = System.currentTimeMillis()
+    ) {
         inMemoryCooldown[threatId] = timestamp
         inMemoryTier[threatId] = tier
         if (context != null) {
@@ -188,7 +273,9 @@ object SmartNotificationManager {
     }
 
     /**
-     * Unified entry point for dispatching threat notifications from any service or activity.
+     * Unified entry point for dispatching threat notifications from any service or worker.
+     * Separates policy decision, cooldown check, notification delivery, and cooldown recording.
+     * Returns true ONLY if the notification was actually delivered.
      */
     fun handleScanVerdict(
         context: Context,
@@ -203,23 +290,44 @@ object SmartNotificationManager {
         }
 
         val threatId = computeThreatFingerprint(targetDisplay, scanResult.classification)
-        if (isDuplicateOrInCooldown(context, threatId, decision.tier)) {
+        val targetCooldownId = computeThreatFingerprint(targetDisplay, "_target_")
+        val now = System.currentTimeMillis()
+
+        if (shouldSuppressNotification(context, threatId, decision.tier, now) ||
+            shouldSuppressNotification(context, targetCooldownId, decision.tier, now)
+        ) {
             android.util.Log.i("SmartNotification", "Deduplicator suppressed alert in cooldown: $threatId for $targetDisplay")
             return false
         }
 
-        postNotification(context, scanResult, sourcePackage, targetDisplay, decision, threatId)
-        return true
+        val delivered = postNotification(context, scanResult, sourcePackage, targetDisplay, decision, threatId)
+        if (delivered) {
+            val deliveredAt = System.currentTimeMillis()
+            recordNotificationSent(context, threatId, decision.tier, deliveredAt)
+            recordNotificationSent(context, targetCooldownId, decision.tier, deliveredAt)
+        }
+        return delivered
     }
 
-    private fun postNotification(
+    internal fun postNotification(
         context: Context,
         scanResult: UnifiedScanResponse,
         sourcePackage: String,
         targetDisplay: String,
         decision: NotificationDecision,
         threatId: String
-    ) {
+    ): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                android.util.Log.w("SmartNotification", "POST_NOTIFICATIONS permission not granted; delivery skipped.")
+                return false
+            }
+        }
+
         ensureNotificationChannel(context)
 
         val appLabel = try {
@@ -276,11 +384,13 @@ object SmartNotificationManager {
             builder.setVibrate(longArrayOf(0, 150, 100))
         }
 
-        try {
+        return try {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
             android.util.Log.i("SmartNotification", "Posted alert [ID=$notificationId]: ${decision.title} for $targetDisplay")
-        } catch (_: SecurityException) {
-            // Missing notification permissions
+            true
+        } catch (secEx: SecurityException) {
+            android.util.Log.w("SmartNotification", "Notification delivery blocked by SecurityException: ${secEx.message}")
+            false
         }
     }
 
@@ -305,8 +415,10 @@ object SmartNotificationManager {
     /**
      * Resets notification history (used for unit tests and cache clearance).
      */
-    fun resetCooldownState(context: Context) {
+    @Synchronized
+    fun resetCooldownState(context: Context? = null) {
         inMemoryCooldown.clear()
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        inMemoryTier.clear()
+        context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)?.edit()?.clear()?.apply()
     }
 }

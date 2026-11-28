@@ -17,9 +17,17 @@ unified_pipeline = UnifiedScanPipeline()
 
 
 @router.get("/health")
+@router.get("/live")
 def api_health():
-    """Lightweight availability health check endpoint."""
+    """Lightweight availability liveness check endpoint."""
     return {"status": "running", "project": settings.PROJECT_NAME}
+
+
+@router.get("/ready")
+def api_ready():
+    """API-prefixed readiness check delegating to core readiness probe."""
+    from main import readiness_check
+    return readiness_check()
 
 
 @router.post("/feedback", response_model=FeedbackSubmissionResponse)

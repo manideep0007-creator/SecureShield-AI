@@ -11,7 +11,11 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from app.config.config import settings
+from app.config.config import (
+    KNOWN_INSECURE_API_KEYS,
+    MIN_PRODUCTION_API_KEY_LENGTH,
+    settings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -204,7 +208,11 @@ general_api_limiter = SharedRateLimiter(max_requests=60, window_seconds=60.0, fa
 PUBLIC_HEALTH_PATHS = {
     "/",
     "/health",
+    "/live",
+    "/ready",
     "/api/health",
+    "/api/live",
+    "/api/ready",
     "/api/threat-intelligence/status",
     "/docs",
     "/openapi.json",
@@ -264,14 +272,21 @@ def verify_api_key_header(api_key: str | None) -> bool:
     - API keys grant access strictly in a system/anonymous context (request.state.user = None).
     - API keys CANNOT access, query, or modify user-isolated vaults, telemetry, or settings.
     - Mobile clients authenticate exclusively via authenticated user sessions (Bearer tokens).
-    - In production, default development keys are strictly rejected.
+    - In production, default/weak development keys are strictly rejected with no fallback.
     """
     if not api_key:
         return False
-    expected_key = os.getenv("API_KEY") or settings.API_KEY
-    if settings.ENVIRONMENT == "production" and (not expected_key or expected_key == "secureshield_dev_secret_key_2026"):
-        # In production, default development keys are rejected
-        return False
+    env = (os.getenv("ENVIRONMENT") or settings.ENVIRONMENT or "development").strip().lower()
+    expected_key = os.getenv("API_KEY") if os.getenv("API_KEY") is not None else settings.API_KEY
+    if env == "production":
+        clean_expected = (expected_key or "").strip()
+        if (
+            not clean_expected
+            or clean_expected in KNOWN_INSECURE_API_KEYS
+            or len(clean_expected) < MIN_PRODUCTION_API_KEY_LENGTH
+        ):
+            return False
+        return secrets.compare_digest(api_key, clean_expected)
     expected_key = expected_key or "secureshield_dev_secret_key_2026"
     return secrets.compare_digest(api_key, expected_key)
 

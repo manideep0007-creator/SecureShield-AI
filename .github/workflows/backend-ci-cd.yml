@@ -13,6 +13,9 @@ on:
       - '.github/workflows/backend-ci-cd.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Run Backend Test Suite

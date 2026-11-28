@@ -38,17 +38,6 @@ android {
     }
 
     signingConfigs {
-        getByName("debug") {
-            val keystoreFile = file("debug.keystore")
-            if (keystoreFile.exists()) {
-                storeFile = keystoreFile
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
-                enableV1Signing = true
-                enableV2Signing = true
-            }
-        }
         create("release") {
             val releaseKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
                 ?: localProperties.getProperty("RELEASE_KEYSTORE_PATH")
@@ -148,9 +137,15 @@ gradle.taskGraph.whenReady {
     }
     if (isReleaseBuildRequested) {
         val releaseConfig = android.signingConfigs.getByName("release")
-        if (releaseConfig.storeFile == null || !releaseConfig.storeFile!!.exists()) {
+        val hasValidKeystore = releaseConfig.storeFile != null && releaseConfig.storeFile!!.exists()
+        val hasCredentials = !releaseConfig.storePassword.isNullOrBlank() &&
+            !releaseConfig.keyAlias.isNullOrBlank() &&
+            !releaseConfig.keyPassword.isNullOrBlank()
+        if (!hasValidKeystore || !hasCredentials) {
             throw GradleException(
-                "RELEASE SIGNING ERROR: Production release builds require a valid release keystore configured via RELEASE_KEYSTORE_PATH. Debug keys cannot be used for production releases."
+                "RELEASE SIGNING ERROR: Production release builds require a valid release keystore and signing credentials " +
+                    "(RELEASE_KEYSTORE_PATH, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD). " +
+                    "Debug keys cannot be used for production releases."
             )
         }
     }

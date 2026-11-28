@@ -38,19 +38,65 @@ async def run_threat_feed_sync_loop(interval_seconds: float = 6 * 3600):
             break
 
 
-def init_databases():
-    """Ensure database directories and tables are initialized cleanly on startup."""
-    try:
-        from app.database.feedback import init_db as init_feedback_db
-        from app.engines.sender_engine import init_db as init_sender_db
-        from app.intelligence.threat_feeds import init_threat_db
-        from app.database.auth_db import init_auth_db
-        init_feedback_db()
-        init_sender_db()
-        init_threat_db()
-        init_auth_db()
-    except Exception:
-        pass
+database_status: dict[str, dict[str, str | bool]] = {}
+
+
+def init_databases() -> dict[str, dict[str, str | bool]]:
+    """
+    Ensure database directories and tables are initialized cleanly on startup.
+    Essential databases (auth, feedback, threat_feeds) fail startup on error.
+    Optional databases (sender_behavior) log degradation without crashing startup.
+    """
+    from app.database.feedback import init_db as init_feedback_db
+    from app.engines.sender_engine import init_db as init_sender_db
+    from app.intelligence.threat_feeds import init_threat_db
+    from app.database.auth_db import init_auth_db
+
+    essential_dbs = [
+        ("auth_db", init_auth_db),
+        ("feedback_db", init_feedback_db),
+        ("threat_feeds_db", init_threat_db),
+    ]
+    optional_dbs = [
+        ("sender_behavior_db", init_sender_db),
+    ]
+
+    status: dict[str, dict[str, str | bool]] = {}
+
+    for db_name, init_fn in essential_dbs:
+        try:
+            init_fn()
+            status[db_name] = {"initialized": True, "essential": True, "status": "ok"}
+            logger.info("Essential database initialized: db=%s", db_name)
+        except Exception as exc:
+            status[db_name] = {"initialized": False, "essential": True, "status": "error"}
+            logger.critical(
+                "Essential database initialization failed: db=%s error_type=%s error=%s",
+                db_name,
+                type(exc).__name__,
+                exc,
+            )
+            database_status.clear()
+            database_status.update(status)
+            raise RuntimeError(f"Essential database '{db_name}' failed to initialize") from exc
+
+    for db_name, init_fn in optional_dbs:
+        try:
+            init_fn()
+            status[db_name] = {"initialized": True, "essential": False, "status": "ok"}
+            logger.info("Optional database initialized: db=%s", db_name)
+        except Exception as exc:
+            status[db_name] = {"initialized": False, "essential": False, "status": "degraded"}
+            logger.warning(
+                "Optional database initialization degraded: db=%s error_type=%s error=%s",
+                db_name,
+                type(exc).__name__,
+                exc,
+            )
+
+    database_status.clear()
+    database_status.update(status)
+    return status
 
 
 @asynccontextmanager
@@ -58,13 +104,12 @@ async def lifespan(app: FastAPI):
     try:
         settings.validate_production_configuration()
     except ValueError as val_err:
-        # If deployed on Render or cloud container platform without custom dashboard secrets,
-        # log a critical warning and continue with container defaults instead of crashing the instance
-        if os.getenv("RENDER") or os.getenv("RENDER_SERVICE_ID"):
-            logger.critical("Render startup notice: %s. Continuing with environment defaults.", val_err)
-        else:
-            raise
-    init_databases()
+        logger.critical("Startup aborted due to invalid production configuration: %s", val_err)
+        raise
+
+    app.state.db_status = init_databases()
+    app.state.initialized = True
+
     # In automated tests, skip live external network sync unless explicitly enabled
     is_testing = "pytest" in sys.modules or os.getenv("PYTEST_CURRENT_TEST") is not None or os.getenv("TESTING") == "1"
     sync_task = None
@@ -109,12 +154,82 @@ async def handle_request_validation_error(request: Request, exc: RequestValidati
 
 @app.get("/")
 @app.get("/health")
+@app.get("/live")
 def health_check():
+    """Lightweight liveness probe: confirms the process is running with no external dependencies."""
     return {
         "status": "running",
         "project": settings.PROJECT_NAME,
-        "environment": settings.ENVIRONMENT
+        "environment": settings.ENVIRONMENT,
     }
+
+
+def _check_sqlite_readiness(db_path: str | os.PathLike) -> bool:
+    import sqlite3
+    with sqlite3.connect(str(db_path), timeout=2.0) as conn:
+        conn.execute("SELECT 1").fetchone()
+    return True
+
+
+@app.get("/ready")
+def readiness_check():
+    """
+    Readiness probe: verifies essential databases and initialization,
+    while reporting optional service degradation separately.
+    """
+    from app.database.auth_db import get_auth_db_path
+    from app.database.feedback import get_db_path as get_feedback_db_path
+    from app.intelligence.threat_feeds import threat_store
+    from app.engines.sender_engine import get_sender_db_path
+
+    essential_checks: dict[str, str] = {}
+    optional_checks: dict[str, str] = {}
+    all_essential_ok = True
+
+    for name, path_fn in [
+        ("auth_db", get_auth_db_path),
+        ("feedback_db", get_feedback_db_path),
+        ("threat_feeds_db", lambda: threat_store.db_path),
+    ]:
+        try:
+            _check_sqlite_readiness(path_fn())
+            essential_checks[name] = "ok"
+        except Exception as exc:
+            logger.error("Readiness check failed for essential dependency %s: %s", name, type(exc).__name__)
+            essential_checks[name] = "unavailable"
+            all_essential_ok = False
+
+    try:
+        _check_sqlite_readiness(get_sender_db_path())
+        optional_checks["sender_behavior_db"] = "ok"
+    except Exception as exc:
+        logger.warning("Optional dependency degraded in readiness check (sender_behavior_db): %s", type(exc).__name__)
+        optional_checks["sender_behavior_db"] = "degraded"
+
+    if settings.REDIS_URL:
+        try:
+            from app.api.security import rate_limiter
+            if rate_limiter._redis_client:
+                rate_limiter._redis_client.ping()
+                optional_checks["redis"] = "ok"
+            else:
+                optional_checks["redis"] = "degraded_sqlite_fallback"
+        except Exception:
+            optional_checks["redis"] = "degraded_sqlite_fallback"
+    else:
+        optional_checks["redis"] = "not_configured"
+
+    has_degradation = any(v != "ok" and v != "not_configured" for v in optional_checks.values())
+    status_label = "not_ready" if not all_essential_ok else ("degraded" if has_degradation else "ready")
+    payload = {
+        "status": status_label,
+        "initialized": bool(getattr(app.state, "initialized", bool(database_status))),
+        "essential": essential_checks,
+        "optional": optional_checks,
+    }
+    if not all_essential_ok:
+        return JSONResponse(status_code=503, content=payload)
+    return payload
 
 
 if __name__ == "__main__":

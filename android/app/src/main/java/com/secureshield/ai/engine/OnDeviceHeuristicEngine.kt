@@ -5,7 +5,10 @@ import com.secureshield.ai.network.EvidenceItem
 import com.secureshield.ai.network.RiskAssessment
 import com.secureshield.ai.network.ScanInput
 import com.secureshield.ai.network.UnifiedScanResponse
+import java.net.IDN
 import java.net.URI
+import java.net.URLDecoder
+import java.text.Normalizer
 import java.util.UUID
 import kotlin.math.ln
 import kotlin.math.max
@@ -237,6 +240,109 @@ object OnDeviceHeuristicEngine {
         )
     }
 
+    private val CONFUSABLE_MAP = mapOf(
+        '\u0430' to 'a', '\u0435' to 'e', '\u043e' to 'o', '\u0440' to 'p', '\u0441' to 'c',
+        '\u0443' to 'y', '\u0445' to 'x', '\u0456' to 'i', '\u0458' to 'j', '\u0455' to 's',
+        '\u04bb' to 'h', '\u0501' to 'd', '\u0432' to 'b', '\u043d' to 'h', '\u043a' to 'k',
+        '\u043c' to 'm', '\u0442' to 't',
+        '\u03b1' to 'a', '\u03b5' to 'e', '\u03bf' to 'o', '\u03c1' to 'p', '\u03b9' to 'i',
+        '\u03ba' to 'k', '\u03bd' to 'v', '\u03c4' to 't', '\u03c5' to 'u', '\u03c7' to 'x',
+        '\u0131' to 'i', '\u0261' to 'g', '\u00e5' to 'a', '\u00e0' to 'a', '\u00e1' to 'a',
+        '\u00e2' to 'a', '\u00e4' to 'a', '\u00e9' to 'e', '\u00e8' to 'e', '\u00ea' to 'e',
+        '\u00eb' to 'e', '\u00ed' to 'i', '\u00ec' to 'i', '\u00ee' to 'i', '\u00ef' to 'i',
+        '\u00f3' to 'o', '\u00f2' to 'o', '\u00f4' to 'o', '\u00f6' to 'o', '\u00f8' to 'o',
+        '\u00fa' to 'u', '\u00f9' to 'u', '\u00fb' to 'u', '\u00fc' to 'u', '\u0142' to 'l'
+    )
+
+    private val REDIRECT_QUERY_KEYS = setOf(
+        "url", "redirect", "redirect_url", "redirect_uri", "next", "dest",
+        "destination", "target", "continue", "return", "return_to", "q", "u", "link"
+    )
+
+    private fun normalizeIdnHost(host: String): String {
+        val clean = host.trim().lowercase().trimEnd('.')
+        val unicode = try {
+            if (clean.contains("xn--")) IDN.toUnicode(clean) else clean
+        } catch (_: Exception) {
+            clean
+        }
+        return Normalizer.normalize(unicode, Normalizer.Form.NFKC).lowercase()
+    }
+
+    private fun toConfusableSkeleton(text: String): String =
+        buildString(text.length) {
+            for (c in text.lowercase()) {
+                append(CONFUSABLE_MAP[c] ?: c)
+            }
+        }
+
+    private fun isHomographSpoof(rawHost: String, rootDomain: String): Pair<Boolean, String?> {
+        val hasPunycodeOrNonAscii = rawHost.startsWith("xn--", true) ||
+            rawHost.contains(".xn--", true) ||
+            rawHost.any { it.code > 127 }
+        if (!hasPunycodeOrNonAscii) return false to null
+
+        val normalized = normalizeIdnHost(rawHost)
+        val labels = normalized.split('.').filter { it.isNotBlank() }
+
+        // 1. Mixed-script detection per label
+        for (label in labels) {
+            val scripts = label.filter { it.isLetter() }.map { Character.UnicodeScript.of(it.code) }.toSet()
+            if (scripts.size > 1) {
+                return true to null
+            }
+        }
+
+        // 2. Confusable brand skeleton matching
+        val hasConfusable = normalized.any { CONFUSABLE_MAP.containsKey(it) }
+        val skeletonHost = toConfusableSkeleton(normalized)
+        val skeletonRoot = toConfusableSkeleton(normalizeIdnHost(rootDomain.ifBlank { normalized }))
+
+        for ((brand, authDomains) in AUTHENTIC_BRAND_DOMAINS) {
+            if (authDomains.contains(rootDomain)) continue
+            if (authDomains.contains(skeletonRoot) || skeletonHost.contains(brand)) {
+                return true to brand
+            }
+        }
+
+        // 3. Non-Latin Cyrillic/Greek confusables
+        if (hasConfusable && normalized.any { it.code > 0x024F && CONFUSABLE_MAP.containsKey(it) }) {
+            return true to null
+        }
+
+        // Legitimate single-script IDN (e.g. münchen.de, café.fr, 日本.jp)
+        return false to null
+    }
+
+    private fun detectExternalRedirectParam(uri: URI?, rootDomain: String): String? {
+        val query = uri?.rawQuery ?: return null
+        for (pair in query.split('&')) {
+            val idx = pair.indexOf('=')
+            if (idx <= 0) continue
+            val key = pair.substring(0, idx).lowercase()
+            val rawVal = pair.substring(idx + 1)
+            val decoded = try {
+                URLDecoder.decode(rawVal, "UTF-8").trim()
+            } catch (_: Exception) {
+                rawVal.trim()
+            }
+            if (key in REDIRECT_QUERY_KEYS || decoded.startsWith("http://", true) || decoded.startsWith("https://", true)) {
+                if (decoded.startsWith("http://", true) || decoded.startsWith("https://", true) || decoded.startsWith("//")) {
+                    val targetHost = try {
+                        val targetUri = URI(if (decoded.startsWith("//")) "https:$decoded" else decoded)
+                        (targetUri.host ?: "").lowercase()
+                    } catch (_: Exception) {
+                        ""
+                    }
+                    if (targetHost.isNotBlank() && targetHost != rootDomain && !targetHost.endsWith(".$rootDomain")) {
+                        return decoded
+                    }
+                }
+            }
+        }
+        return null
+    }
+
     private fun analyzeUrl(url: String?): EngineResult? {
         if (url.isNullOrBlank()) {
             return EngineResult(
@@ -297,31 +403,51 @@ object OnDeviceHeuristicEngine {
 
         val isHostAnIp = host != null && IP_REGEX.matches(host)
 
-        // Check for Homograph / IDN / Punycode attacks (applies to all non-IP hosts)
+        // Check for Homograph / IDN / Punycode spoofing (distinguishing legitimate IDNs from attacks)
         if (host != null && !isHostAnIp) {
-            val hasPunycode = host.startsWith("xn--", ignoreCase = true) || host.contains(".xn--", ignoreCase = true)
-            val hasNonAscii = host.any { it.code > 127 }
-            if (hasPunycode || hasNonAscii) {
+            val (isHomograph, homographBrand) = isHomographSpoof(host, rootDomain)
+            if (isHomograph) {
                 flags.add("homograph_punycode_attack")
-                evidence.add(EvidenceItem("HOMOGRAPH_ATTACK", host, "Domain uses Punycode or non-ASCII characters to spoof visual appearance."))
+                evidence.add(EvidenceItem("HOMOGRAPH_ATTACK", normalizeIdnHost(host), "Domain uses confusable Unicode or Punycode characters to spoof visual appearance."))
                 score += 65f
+                if (homographBrand != null) {
+                    flags.add("brand_impersonation_spoofing")
+                    evidence.add(EvidenceItem("BRAND_SPOOFING", homographBrand, "IDN homograph impersonation of brand '$homographBrand'."))
+                }
             }
+        }
+
+        // External redirect query parameters & dangerous download paths (checked even for trusted domains)
+        val externalRedirect = detectExternalRedirectParam(uri, rootDomain)
+        if (externalRedirect != null) {
+            flags.add("suspicious_external_redirect")
+            evidence.add(EvidenceItem("EXTERNAL_REDIRECT", externalRedirect, "URL redirects to external untrusted destination: $externalRedirect"))
+            score += 45f
+        }
+
+        val lowerPathOnly = (uri?.path ?: "").lowercase()
+        val hasDangerousPathDownload = DANGEROUS_FILE_EXTENSIONS.any { ext -> lowerPathOnly.endsWith(".$ext") }
+        if (hasDangerousPathDownload) {
+            flags.add("dangerous_download_extension")
+            evidence.add(EvidenceItem("DANGEROUS_DOWNLOAD", lowerPathOnly, "URL path points to an executable or script download."))
+            score += 35f
         }
 
         // If domain is NOT trusted, perform deeper phishing / impersonation heuristics
         if (!isTrusted && host != null) {
-            val lowerHost = host.lowercase()
-            val lowerPath = (uri?.path ?: "").lowercase()
+            val lowerHost = normalizeIdnHost(host)
+            val hostTokens = lowerHost.split('.', '-').filter { it.isNotBlank() }.toSet()
 
-            // 4. Brand Impersonation / Subdomain Nesting Spoofing
+            // 4. Brand Impersonation / Subdomain Nesting Spoofing (hostname only, never URL path)
             if (!isHostAnIp) {
                 val matchedBrand = AUTHENTIC_BRAND_DOMAINS.keys.firstOrNull { brand ->
                     val authDomains = AUTHENTIC_BRAND_DOMAINS[brand] ?: emptySet()
-                    (lowerHost.contains(brand) || lowerPath.contains(brand)) && !authDomains.contains(rootDomain)
+                    val inHostTokens = brand in hostTokens || lowerHost.substringBeforeLast('.').contains(brand)
+                    inHostTokens && !authDomains.contains(rootDomain)
                 }
-                if (matchedBrand != null) {
+                if (matchedBrand != null && !flags.contains("brand_impersonation_spoofing")) {
                     flags.add("brand_impersonation_spoofing")
-                    evidence.add(EvidenceItem("BRAND_SPOOFING", matchedBrand, "Brand '$matchedBrand' detected in untrusted destination '$rootDomain'."))
+                    evidence.add(EvidenceItem("BRAND_SPOOFING", matchedBrand, "Brand '$matchedBrand' detected in untrusted hostname '$lowerHost'."))
                     score += 55f
                 }
 
@@ -373,8 +499,9 @@ object OnDeviceHeuristicEngine {
             }
         }
 
-        // On trusted domains without evasion, score is strictly capped at clean/safe level
-        val finalUrlScore = if (isTrusted && !hasIp && !cleanUrl.contains("@")) {
+        // On trusted domains without evasion, external redirects, or dangerous downloads, cap at safe level
+        val hasTrustedEvasion = hasIp || cleanUrl.contains("@") || externalRedirect != null || hasDangerousPathDownload
+        val finalUrlScore = if (isTrusted && !hasTrustedEvasion) {
             min(10f, score)
         } else {
             min(100f, score)

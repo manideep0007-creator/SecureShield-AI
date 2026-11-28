@@ -131,4 +131,44 @@ class OnDeviceHeuristicEngineTest {
         assertEquals(0f, emptyResponse.risk_score)
         assertTrue(emptyResponse.results.all { it.status == "skipped" })
     }
+
+    @Test
+    fun `legitimate internationalized domains are not flagged as homographs`() {
+        val legitIdns = listOf(
+            "https://münchen.de/rathaus",
+            "https://xn--mnchen-3ya.de/info",
+            "https://café.fr/menu",
+            "https://日本.jp/"
+        )
+        for (url in legitIdns) {
+            val resp = OnDeviceHeuristicEngine.scan(ScanInput(url = url))
+            assertFalse(
+                "Legitimate IDN $url should not be flagged as homograph",
+                resp.risk_assessment.flags.contains("homograph_punycode_attack")
+            )
+        }
+    }
+
+    @Test
+    fun `brand name in legitimate URL path does not trigger brand impersonation`() {
+        val resp = OnDeviceHeuristicEngine.scan(
+            ScanInput(url = "https://techblog.example.org/reviews/apple-iphone-16")
+        )
+        assertFalse(
+            "Brand in URL path must not trigger brand_impersonation_spoofing",
+            resp.risk_assessment.flags.contains("brand_impersonation_spoofing")
+        )
+    }
+
+    @Test
+    fun `trusted domain with external redirect preserves suspicious indicators`() {
+        val resp = OnDeviceHeuristicEngine.scan(
+            ScanInput(url = "https://www.google.com/url?q=https://evil-phishing.xyz/login")
+        )
+        assertTrue(
+            "External redirect on trusted domain must be flagged",
+            resp.risk_assessment.flags.contains("suspicious_external_redirect")
+        )
+        assertTrue("Score should exceed safe cap, got ${resp.risk_score}", resp.risk_score >= 30f)
+    }
 }

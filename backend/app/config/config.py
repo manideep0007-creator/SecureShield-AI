@@ -1,6 +1,24 @@
 import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+MIN_PRODUCTION_API_KEY_LENGTH = 24
+
+KNOWN_INSECURE_API_KEYS = frozenset({
+    "secureshield_dev_secret_key_2026",
+    "secureshield_render_prod_key_2026_x89a",
+    "your_secureshield_api_key_here",
+    "test-api-key",
+    "changeme",
+    "secret",
+})
+
+KNOWN_INSECURE_GOOGLE_CLIENT_IDS = frozenset({
+    "expected-client-id.apps.googleusercontent.com",
+    "your_google_oauth_client_id_here.apps.googleusercontent.com",
+    "your_google_client_id_here",
+})
+
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "SecureShield AI"
     ENVIRONMENT: str = "development"
@@ -42,18 +60,22 @@ class Settings(BaseSettings):
         return [p.strip() for p in self.TRUSTED_PROXIES.split(",") if p.strip()]
 
     def validate_production_configuration(self) -> None:
-        """Enforces that production builds have non-default secrets configured."""
-        if self.ENVIRONMENT == "production":
-            if not self.API_KEY or self.API_KEY == "secureshield_dev_secret_key_2026":
+        """Enforces that production builds have non-default, strong secrets configured."""
+        env = (self.ENVIRONMENT or "development").strip().lower()
+        if env == "production":
+            clean_key = (self.API_KEY or "").strip()
+            if not clean_key or clean_key in KNOWN_INSECURE_API_KEYS:
                 raise ValueError(
-                    "Production security violation: API_KEY must be explicitly set and cannot "
-                    "use the default development secret."
+                    "Production security violation: API_KEY must be explicitly set via environment "
+                    "and cannot use a default, placeholder, or previously exposed secret."
                 )
-            if (
-                not self.GOOGLE_CLIENT_ID
-                or not self.GOOGLE_CLIENT_ID.strip()
-                or self.GOOGLE_CLIENT_ID == "expected-client-id.apps.googleusercontent.com"
-            ):
+            if len(clean_key) < MIN_PRODUCTION_API_KEY_LENGTH:
+                raise ValueError(
+                    f"Production security violation: API_KEY must be at least {MIN_PRODUCTION_API_KEY_LENGTH} characters."
+                )
+
+            clean_client_id = (self.GOOGLE_CLIENT_ID or "").strip()
+            if not clean_client_id or clean_client_id in KNOWN_INSECURE_GOOGLE_CLIENT_IDS:
                 raise ValueError(
                     "Production security violation: GOOGLE_CLIENT_ID must be explicitly configured in production "
                     "and cannot use test/development defaults."

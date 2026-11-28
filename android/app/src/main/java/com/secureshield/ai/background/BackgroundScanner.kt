@@ -15,6 +15,11 @@ interface BackgroundDependencies {
     suspend fun scan(input: ScanInput): UnifiedScanResponse?
     suspend fun saveHistory(result: UnifiedScanResponse, source: String)
     fun notifyThreat(classification: String, score: Float, action: String, scanId: String)
+    fun notifyScanResult(result: UnifiedScanResponse, target: String) {
+        if (result.classification == "Phishing" || result.classification == "Malware") {
+            notifyThreat(result.classification, result.risk_score, result.risk_assessment.recommended_action, result.scan_id)
+        }
+    }
 }
 
 object BackgroundScanner {
@@ -44,9 +49,7 @@ object BackgroundScanner {
                 val result = deps.scan(input)
                 if (result != null) {
                     deps.saveHistory(result, "gmail")
-                    if (result.classification == "Phishing" || result.classification == "Malware") {
-                        deps.notifyThreat(result.classification, result.risk_score, result.risk_assessment.recommended_action, result.scan_id)
-                    }
+                    deps.notifyScanResult(result, email.subject?.ifBlank { email.messageId } ?: email.messageId)
                     deps.markProcessed(email.messageId)
                 }
                 // null result: do NOT mark processed — eligible for retry

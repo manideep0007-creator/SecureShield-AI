@@ -6,20 +6,62 @@ on:
     - cron: '*/10 * * * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   ping-health:
     name: Ping SecureShield Cloud Backend
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Health Endpoint
+      - name: Ping Liveness & Check Readiness
         run: |
-          echo "Pinging SecureShield Cloud Backend to maintain 24/7 warm state..."
-          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 https://secureshield-ai-yzn2.onrender.com/health)
-          echo "HTTP Status Code: $RESPONSE"
-          if [ "$RESPONSE" -eq 200 ]; then
-            echo "SecureShield backend is LIVE and healthy (200 OK)."
+          BASE_URL="https://secureshield-ai-yzn2.onrender.com"
+          MAX_ATTEMPTS=3
+          RETRY_DELAY=15
+
+          echo "Pinging SecureShield Cloud Backend liveness endpoint..."
+          ATTEMPT=1
+          SUCCESS=0
+
+          while [ "$ATTEMPT" -le "$MAX_ATTEMPTS" ]; do
+            echo "Attempt $ATTEMPT/$MAX_ATTEMPTS: GET $BASE_URL/health"
+            set +e
+            HTTP_CODE=$(curl -sS -o /tmp/health_body.txt -w "%{http_code}" --connect-timeout 15 --max-time 45 "$BASE_URL/health")
+            CURL_EXIT=$?
+            set -e
+
+            if [ "$CURL_EXIT" -eq 0 ] && [ "$HTTP_CODE" -eq 200 ]; then
+              echo "Liveness check succeeded (HTTP 200)."
+              SUCCESS=1
+              break
+            elif [ "$CURL_EXIT" -eq 28 ]; then
+              echo "::warning::Attempt $ATTEMPT timed out (curl exit 28; connect/read timeout)."
+            elif [ "$CURL_EXIT" -ne 0 ]; then
+              echo "::warning::Attempt $ATTEMPT failed with curl exit code $CURL_EXIT."
+            else
+              echo "::warning::Attempt $ATTEMPT returned HTTP $HTTP_CODE (expected 200)."
+            fi
+
+            if [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
+              echo "Retrying in ${RETRY_DELAY}s..."
+              sleep "$RETRY_DELAY"
+            fi
+            ATTEMPT=$((ATTEMPT + 1))
+          done
+
+          if [ "$SUCCESS" -ne 1 ]; then
+            echo "::error::Backend liveness check failed after $MAX_ATTEMPTS attempts."
+            exit 1
+          fi
+
+          # Also inspect readiness (non-fatal diagnostic, distinguishes process liveness from dependency health)
+          set +e
+          READY_CODE=$(curl -sS -o /tmp/ready_body.txt -w "%{http_code}" --connect-timeout 15 --max-time 30 "$BASE_URL/ready")
+          READY_EXIT=$?
+          set -e
+          if [ "$READY_EXIT" -eq 0 ]; then
+            echo "Readiness probe returned HTTP $READY_CODE."
           else
-            echo "Backend responded with status: $RESPONSE. Retrying in 10s..."
-            sleep 10
-            curl -f -s https://secureshield-ai-yzn2.onrender.com/health || true
+            echo "::warning::Readiness probe curl exit code $READY_EXIT."
           fi

@@ -5,9 +5,10 @@ import re
 import secrets
 import sqlite3
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional, Tuple, Dict, Any
+from typing import Optional, Tuple, Dict, Any, Iterator
 
 from app.config.config import settings
 
@@ -43,13 +44,26 @@ def get_current_iso_timestamp() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def get_db_connection(db_path: Path | str) -> sqlite3.Connection:
-    """Thread-safe SQLite connection configured with WAL mode and busy timeout."""
+@contextmanager
+def get_db_connection(db_path: Path | str) -> Iterator[sqlite3.Connection]:
+    """Thread-safe SQLite connection context manager with WAL mode, transaction safety, and guaranteed close."""
     conn = sqlite3.connect(str(db_path), timeout=15.0)
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA synchronous=NORMAL;")
-    conn.execute("PRAGMA foreign_keys=ON;")
-    return conn
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def hash_session_token(token: str) -> str:
+    """Computes the SHA-256 hex digest of a session token for secure storage and lookup."""
+    return hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
 
 
 def init_auth_db() -> None:
@@ -83,6 +97,17 @@ def init_auth_db() -> None:
         """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at)")
+
+        # Migrate any legacy plaintext session tokens to SHA-256 hashes without invalidating active sessions
+        cursor.execute("SELECT token FROM sessions")
+        existing_tokens = [row[0] for row in cursor.fetchall()]
+        for raw_or_hashed in existing_tokens:
+            if not re.fullmatch(r"[0-9a-f]{64}", raw_or_hashed or ""):
+                hashed = hash_session_token(raw_or_hashed)
+                try:
+                    cursor.execute("UPDATE sessions SET token = ? WHERE token = ?", (hashed, raw_or_hashed))
+                except sqlite3.IntegrityError:
+                    cursor.execute("DELETE FROM sessions WHERE token = ?", (raw_or_hashed,))
         conn.commit()
 
 
@@ -429,10 +454,11 @@ def authenticate_or_create_google_user(
 
 
 def create_session(user_id: str, duration_seconds: int = 30 * 86400) -> str:
-    """Generates an unguessable CSPRNG session token with expiration."""
+    """Generates an unguessable CSPRNG session token with expiration, storing only its SHA-256 hash."""
     init_auth_db()
     clean_expired_sessions()
     token = f"ss_token_{secrets.token_urlsafe(32)}"
+    token_hash = hash_session_token(token)
     created_at = get_current_iso_timestamp()
     expires_at = datetime.fromtimestamp(time.time() + duration_seconds, tz=timezone.utc).isoformat()
 
@@ -441,41 +467,55 @@ def create_session(user_id: str, duration_seconds: int = 30 * 86400) -> str:
         cursor.execute("""
             INSERT INTO sessions (token, user_id, created_at, expires_at)
             VALUES (?, ?, ?, ?)
-        """, (token, user_id, created_at, expires_at))
+        """, (token_hash, user_id, created_at, expires_at))
         conn.commit()
 
     return token
 
 
 def get_user_from_token(token: str) -> Optional[Dict[str, Any]]:
-    """Resolves active user session; returns None if invalid or expired."""
-    if not token:
+    """Resolves active user session by hashing the token; returns None if invalid or expired."""
+    if not token or not token.strip():
         return None
     init_auth_db()
-    now_iso = get_current_iso_timestamp()
+    token_hash = hash_session_token(token)
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
 
     with get_db_connection(get_auth_db_path()) as conn:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT u.* FROM users u
+            SELECT u.*, s.expires_at AS session_expires_at FROM users u
             JOIN sessions s ON u.user_id = s.user_id
             WHERE s.token = ? AND s.expires_at > ?
-        """, (token.strip(), now_iso))
+        """, (token_hash, now_iso))
         row = cursor.fetchone()
         if row:
-            return dict(row)
+            row_dict = dict(row)
+            expires_raw = row_dict.pop("session_expires_at", None)
+            if expires_raw:
+                try:
+                    exp_dt = datetime.fromisoformat(expires_raw)
+                    if exp_dt.tzinfo is None:
+                        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                    if exp_dt <= now:
+                        return None
+                except ValueError:
+                    return None
+            return row_dict
     return None
 
 
 def invalidate_session(token: str) -> bool:
-    """Revokes a session token immediately on logout."""
-    if not token:
+    """Revokes a session token immediately on logout using its SHA-256 hash."""
+    if not token or not token.strip():
         return False
     init_auth_db()
+    token_hash = hash_session_token(token)
     with get_db_connection(get_auth_db_path()) as conn:
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM sessions WHERE token = ?", (token.strip(),))
+        cursor.execute("DELETE FROM sessions WHERE token = ?", (token_hash,))
         conn.commit()
         return cursor.rowcount > 0
 
