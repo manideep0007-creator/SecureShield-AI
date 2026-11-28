@@ -134,8 +134,6 @@ def init_db(db_path: str | None = None):
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_name_last_seen ON sender_name_history(client_id, last_seen)")
     conn.close()
 
-init_db()
-
 MAX_RECORDS = 5000
 
 def _prune_tables(cursor):

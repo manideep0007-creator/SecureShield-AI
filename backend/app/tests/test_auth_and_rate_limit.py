@@ -14,6 +14,7 @@ TEST_API_KEY = "secureshield-test-secret-key-12345"
 
 class TestAuthAndRateLimit(unittest.TestCase):
     def setUp(self):
+        self._prev_api_key = os.environ.get("API_KEY")
         os.environ["API_KEY"] = TEST_API_KEY
         rate_limiter.reset()
         auth_login_limiter.reset()
@@ -21,6 +22,10 @@ class TestAuthAndRateLimit(unittest.TestCase):
         self.client = TestClient(app)
 
     def tearDown(self):
+        if self._prev_api_key is None:
+            os.environ.pop("API_KEY", None)
+        else:
+            os.environ["API_KEY"] = self._prev_api_key
         rate_limiter.reset()
         auth_login_limiter.reset()
         auth_register_limiter.reset()

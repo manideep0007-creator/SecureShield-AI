@@ -71,19 +71,36 @@ class SharedRateLimiter:
     ):
         self.max_requests = max_requests
         self.window_seconds = window_seconds
+        self.db_name = db_name
         self.db_path = os.path.join(settings.resolved_data_dir, db_name)
         self.fail_closed = fail_closed
         self._lock = Lock()
+        self._init_lock = Lock()
         self._redis_client = None
         self._redis_script = None
         self._db_initialized = False
+        self._redis_initialized = False
 
-        # Always initialize fallback SQLite database schema at startup
-        # Ensures that if Redis drops connection mid-flight, fallback to SQLite succeeds immediately
-        self._init_db()
+    def ensure_initialized(self) -> None:
+        """
+        Thread-safely initializes SQLite schema and optional Redis client on first use
+        or during explicit application startup.
+        """
+        if self._db_initialized and self._redis_initialized:
+            return
+        with self._init_lock:
+            if not self._db_initialized:
+                self.db_path = os.path.join(settings.resolved_data_dir, self.db_name)
+                self._init_db()
+            if not self._redis_initialized:
+                self._init_redis()
 
-        if settings.REDIS_URL:
-            try:
+    def _init_redis(self) -> None:
+        if self._redis_client is not None:
+            self._redis_initialized = True
+            return
+        try:
+            if settings.REDIS_URL:
                 import redis
                 self._redis_client = redis.from_url(
                     settings.REDIS_URL,
@@ -93,10 +110,12 @@ class SharedRateLimiter:
                 )
                 self._redis_client.ping()
                 self._redis_script = self._redis_client.register_script(REDIS_SLIDING_WINDOW_LUA)
-            except Exception as e:
-                logger.warning("Could not connect to Redis at startup: %s. Using SQLite fallback.", e)
-                self._redis_client = None
-                self._redis_script = None
+        except Exception as e:
+            logger.warning("Could not connect to Redis at startup: %s. Using SQLite fallback.", e)
+            self._redis_client = None
+            self._redis_script = None
+        finally:
+            self._redis_initialized = True
 
     def _init_db(self):
         try:
@@ -125,6 +144,8 @@ class SharedRateLimiter:
         """
         if now is None:
             now = time.time()
+
+        self.ensure_initialized()
 
         # Atomic Redis sliding window check via Lua script
         if self._redis_client and self._redis_script:
@@ -187,6 +208,8 @@ class SharedRateLimiter:
             except Exception:
                 pass
         with self._lock:
+            if not self._db_initialized and not os.path.exists(self.db_path):
+                return
             try:
                 with sqlite3.connect(self.db_path, timeout=10.0) as conn:
                     conn.execute("DELETE FROM rate_records")
@@ -204,6 +227,17 @@ rate_limiter = SharedRateLimiter(max_requests=30, window_seconds=60.0, fail_clos
 auth_login_limiter = SharedRateLimiter(max_requests=10, window_seconds=60.0, fail_closed=True)    # 10 attempts / min (Fail Closed)
 auth_register_limiter = SharedRateLimiter(max_requests=5, window_seconds=60.0, fail_closed=True)  # 5 registrations / min (Fail Closed)
 general_api_limiter = SharedRateLimiter(max_requests=60, window_seconds=60.0, fail_closed=False)   # 60 req / min
+
+
+def init_rate_limiters() -> None:
+    """Explicitly initializes all shared rate-limiter backends during application startup."""
+    for limiter in (
+        rate_limiter,
+        auth_login_limiter,
+        auth_register_limiter,
+        general_api_limiter,
+    ):
+        limiter.ensure_initialized()
 
 PUBLIC_HEALTH_PATHS = {
     "/",
@@ -274,11 +308,10 @@ def verify_api_key_header(api_key: str | None) -> bool:
     - Mobile clients authenticate exclusively via authenticated user sessions (Bearer tokens).
     - In production, default/weak development keys are strictly rejected with no fallback.
     """
-    if not api_key:
+    if not api_key or not api_key.strip():
         return False
-    env = (os.getenv("ENVIRONMENT") or settings.ENVIRONMENT or "development").strip().lower()
-    expected_key = os.getenv("API_KEY") if os.getenv("API_KEY") is not None else settings.API_KEY
-    if env == "production":
+    if settings.is_production():
+        expected_key = os.getenv("API_KEY")
         clean_expected = (expected_key or "").strip()
         if (
             not clean_expected
@@ -287,8 +320,9 @@ def verify_api_key_header(api_key: str | None) -> bool:
         ):
             return False
         return secrets.compare_digest(api_key, clean_expected)
-    expected_key = expected_key or "secureshield_dev_secret_key_2026"
-    return secrets.compare_digest(api_key, expected_key)
+    expected_key = os.getenv("API_KEY") if os.getenv("API_KEY") is not None else settings.API_KEY
+    clean_expected = (expected_key or "").strip() or "secureshield_dev_secret_key_2026"
+    return secrets.compare_digest(api_key, clean_expected)
 
 
 class SecurityAndRateLimitMiddleware(BaseHTTPMiddleware):

@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from app.api.routes import router
 from app.api.auth_routes import auth_router
-from app.api.security import SecurityAndRateLimitMiddleware
+from app.api.security import SecurityAndRateLimitMiddleware, init_rate_limiters
 from app.config.config import settings
 from app.intelligence.threat_feeds import threat_store
 
@@ -108,6 +108,7 @@ async def lifespan(app: FastAPI):
         raise
 
     app.state.db_status = init_databases()
+    init_rate_limiters()
     app.state.initialized = True
 
     # In automated tests, skip live external network sync unless explicitly enabled
@@ -133,8 +134,6 @@ app.add_middleware(SecurityAndRateLimitMiddleware)
 
 app.include_router(router, prefix="/api")
 app.include_router(auth_router)
-
-init_databases()
 
 
 @app.exception_handler(RequestValidationError)
