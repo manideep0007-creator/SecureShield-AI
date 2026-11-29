@@ -66,6 +66,8 @@ class NetworkEventProcessor(
     val droppedPackets = AtomicLong(0)
     val backendRequests = AtomicLong(0)
     val lastDnsInspectionMillis = AtomicLong(0)
+    private val cooldownUntilMs = AtomicLong(0)
+    private val consecutive429Count = java.util.concurrent.atomic.AtomicInteger(0)
 
     @Volatile
     var backendStatus: String = "Standby"
@@ -174,6 +176,13 @@ class NetworkEventProcessor(
 
     internal suspend fun flushBatch(domains: List<String>) {
         if (domains.isEmpty()) return
+        val nowMs = System.currentTimeMillis()
+        val cooldownEnd = cooldownUntilMs.get()
+        if (nowMs < cooldownEnd) {
+            val remainingSec = ((cooldownEnd - nowMs + 999L) / 1000L).coerceAtLeast(1L)
+            backendStatus = "Limited (retry in ${remainingSec}s)"
+            return
+        }
         backendRequests.incrementAndGet()
         try {
             val resp = apiProvider().checkDomainReputationBatch(
@@ -182,10 +191,21 @@ class NetworkEventProcessor(
                     client_version = BuildConfig.VERSION_NAME
                 )
             )
+            if (resp.code() == 429) {
+                val failures = consecutive429Count.incrementAndGet()
+                val headerRetry = resp.headers()["Retry-After"]?.toLongOrNull() ?: 0L
+                val expBackoff = (15L * (1L shl (failures - 1).coerceAtMost(4))).coerceAtMost(300L)
+                val waitSec = maxOf(headerRetry, expBackoff).coerceAtLeast(1L)
+                cooldownUntilMs.set(System.currentTimeMillis() + waitSec * 1000L)
+                backendStatus = "Limited (retry in ${waitSec}s)"
+                return
+            }
             if (!resp.isSuccessful) {
                 backendStatus = "Degraded (HTTP ${resp.code()})"
                 return
             }
+            consecutive429Count.set(0)
+            cooldownUntilMs.set(0L)
             val body = resp.body() ?: run {
                 backendStatus = "Degraded (empty response)"
                 return
