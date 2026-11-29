@@ -255,13 +255,14 @@ SecureShield-AI/
 │   ├── data/                     # SQLite database storage directory
 │   ├── main.py                   # FastAPI application entry point
 │   └── requirements.txt          # Python dependencies
-├── documentation/
-│   ├── API.md                    # REST API endpoint reference & schemas
-│   ├── ARCHITECTURE.md           # Detailed architecture & engine pipeline
-│   ├── DEMO_SCRIPT.md            # Demonstration script for evaluations
-│   ├── DEPLOYMENT.md             # Cloud deployment & CI/CD guides
-│   ├── DEVELOPMENT.md            # Local setup, testing & signing guide
-│   └── FILE_EXPLORER_GUIDE.md    # Guide for navigating project folders
+├── docs/
+│   ├── images/                   # Architecture & use-case diagrams
+│   ├── presentation/             # Slide deck & generator scripts
+│   ├── api.md                    # REST API endpoint reference & schemas
+│   ├── architecture.md           # Detailed architecture & engine pipeline
+│   ├── demo.md                   # Demonstration script for evaluations
+│   ├── deployment.md             # Cloud deployment & CI/CD guides
+│   └── development.md            # Local setup, testing & signing guide
 ├── .env.example                  # Environment variable template
 ├── .gitignore                    # Git ignore rules
 ├── README.md                     # Project overview & quick start guide

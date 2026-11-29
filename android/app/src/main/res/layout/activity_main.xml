@@ -264,7 +264,7 @@
                                     android:background="@drawable/bg_status_pill_active"
                                     android:paddingHorizontal="14dp"
                                     android:paddingVertical="4dp"
-                                    android:text="PROTECTION ACTIVE"
+                                    android:text="CHECKING STATUS"
                                     android:textSize="12sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/threat_safe"
@@ -273,7 +273,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="System Fully Protected"
+                                    android:text="Neural Defense Shield"
                                     android:textSize="18sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/text_primary"
@@ -1651,7 +1651,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="SHIELD 100%"
+                                    android:text="SHIELD ACTIVE"
                                     android:textSize="9.5sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/threat_safe"
@@ -1771,6 +1771,86 @@
                                         android:textColor="@color/cyber_cyan"
                                         android:fontFamily="monospace" />
                                 </LinearLayout>
+                            </LinearLayout>
+                        </com.google.android.material.card.MaterialCardView>
+
+                        <!-- APP UPDATES CARD -->
+                        <com.google.android.material.card.MaterialCardView
+                            android:id="@+id/card_app_updates"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="16dp"
+                            app:cardBackgroundColor="@color/glass_surface"
+                            app:strokeColor="@color/glass_stroke"
+                            app:strokeWidth="1dp"
+                            app:cardCornerRadius="20dp"
+                            app:cardElevation="0dp">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:orientation="vertical"
+                                android:padding="16dp">
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:orientation="horizontal"
+                                    android:gravity="center_vertical">
+
+                                    <LinearLayout
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:orientation="vertical">
+
+                                        <TextView
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:text="App Updates"
+                                            android:textSize="15sp"
+                                            android:textStyle="bold"
+                                            android:textColor="@color/text_primary" />
+
+                                        <TextView
+                                            android:id="@+id/text_current_app_version"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:text="Current: v1.0.6 (6)"
+                                            android:textSize="11.5sp"
+                                            android:textColor="@color/text_secondary"
+                                            android:fontFamily="monospace"
+                                            android:layout_marginTop="2dp" />
+
+                                        <TextView
+                                            android:id="@+id/text_available_app_version"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:text="Available: Not checked"
+                                            android:textSize="11.5sp"
+                                            android:textColor="@color/cyber_cyan"
+                                            android:fontFamily="monospace"
+                                            android:layout_marginTop="2dp" />
+                                    </LinearLayout>
+
+                                    <com.google.android.material.button.MaterialButton
+                                        android:id="@+id/btn_app_update"
+                                        style="@style/Widget.Material3.Button.TonalButton"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="38dp"
+                                        android:text="Check Update"
+                                        android:textSize="11sp"
+                                        app:cornerRadius="18dp" />
+                                </LinearLayout>
+
+                                <TextView
+                                    android:id="@+id/text_app_update_status"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:text="Updates preserve your login, scan history, and settings."
+                                    android:textSize="11sp"
+                                    android:textColor="@color/text_muted"
+                                    android:layout_marginTop="8dp" />
                             </LinearLayout>
                         </com.google.android.material.card.MaterialCardView>
 

@@ -44,7 +44,7 @@ The design and implementation of SecureShield-AI strictly adhere to five foundat
 
 ## 3. High-Level Architecture (Level 1: System Context)
 
-![SecureShield-AI System Architecture Diagram](images/system_architecture_diagram.jpg)
+![SecureShield-AI System Architecture Diagram](images/architecture_diagram.jpg)
 
 The System Context diagram defines the boundaries of the SecureShield-AI platform, identifying all primary actors, runtime containers, and third-party security cloud services:
 

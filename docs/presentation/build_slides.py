@@ -899,14 +899,11 @@ def create_deck():
         "We are now ready for your questions and live demonstration.'"
     ))
 
-    # Save to both target locations
-    output_path = r"D:\Secure Shield AI\SecureShield_AI_Presentation.pptx"
+    # Save presentation
+    out_dir = os.path.dirname(os.path.abspath(__file__))
+    output_path = os.path.join(out_dir, "slides.pptx")
     prs.save(output_path)
-    
-    # Also save a copy to SecureShield_AI_Final_8_Slides.pptx as requested
-    copy_path = r"D:\Secure Shield AI\SecureShield_AI_Final_8_Slides.pptx"
-    shutil.copyfile(output_path, copy_path)
-    print(f"Presentation saved successfully to:\n1) {output_path}\n2) {copy_path}")
+    print(f"Presentation saved successfully to: {output_path}")
 
 if __name__ == "__main__":
     create_deck()

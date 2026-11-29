@@ -35,8 +35,8 @@ android {
         applicationId = "com.secureshield.ai"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.0.5"
+        versionCode = 7
+        versionName = "1.0.7"
         
         buildConfigField("String", "BASE_URL", "\"${devBaseUrl}\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId}\"")
@@ -119,6 +119,9 @@ dependencies {
     
     // WorkManager
     implementation("androidx.work:work-runtime-ktx:2.9.0")
+
+    // Google Play In-App Updates
+    implementation("com.google.android.play:app-update-ktx:2.1.0")
     
     // Google API Client for Android
     implementation("com.google.api-client:google-api-client-android:2.2.0")

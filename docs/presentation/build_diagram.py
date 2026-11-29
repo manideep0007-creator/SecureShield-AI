@@ -208,7 +208,9 @@ for x, c, label in items:
     plt.text(x + 0.45, 1.06, label, fontsize=8, color=TEXT_WHITE, va="center")
 
 # Output save path
-output_path = os.path.abspath("secureshield_use_case_diagram.png")
+output_path = os.path.abspath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "use_case_diagram.png")
+)
 plt.tight_layout()
 plt.savefig(output_path, dpi=300, facecolor=fig.get_facecolor(), edgecolor="none", bbox_inches="tight")
 plt.close()

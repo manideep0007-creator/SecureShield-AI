@@ -15,19 +15,17 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.BadParcelableException
-import android.provider.OpenableColumns
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
-import android.widget.EditText
-import android.widget.ImageView
 import androidx.appcompat.app.AlertDialog
 import java.net.ConnectException
 import androidx.activity.result.contract.ActivityResultContracts
@@ -44,18 +42,15 @@ import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.api.services.gmail.GmailScopes
-import android.graphics.Color
 import com.secureshield.ai.network.ApiClient
 import com.secureshield.ai.engine.OnDeviceHeuristicEngine
 import com.secureshield.ai.network.ClientIdProvider
 import com.secureshield.ai.network.ServerSettings
-import com.secureshield.ai.network.ProbeResult
 import com.secureshield.ai.network.ScanInput
 import com.secureshield.ai.network.UnifiedScanResponse
 import com.secureshield.ai.network.FeedbackRequest
 import com.secureshield.ai.network.MalformedScanResponseException
 import com.secureshield.ai.network.UnifiedScanResponseParser
-import com.secureshield.ai.network.fileBytesAsBackendJsonValue
 import com.secureshield.ai.feedback.FeedbackSubmissionManager
 import com.secureshield.ai.feedback.FeedbackSubmissionResult
 import com.secureshield.ai.feedback.FeedbackSubmissionUiPolicy
@@ -66,9 +61,11 @@ import com.secureshield.ai.background.ProcessedMessageStore
 import com.secureshield.ai.accessibility.UniversalLinkGuardManager
 import com.secureshield.ai.share.ShareDispatchResult
 import com.secureshield.ai.share.SharedFileReadResult
+import com.secureshield.ai.share.SharedFileReader
 import com.secureshield.ai.share.SharedIntentPayload
 import com.secureshield.ai.share.SharedIntentRouter
 import com.secureshield.ai.share.SharedScanKind
+import com.secureshield.ai.ui.MainActivityDialogs
 import com.google.gson.JsonParseException
 import com.google.gson.stream.MalformedJsonException
 import kotlinx.coroutines.Dispatchers
@@ -77,7 +74,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.text.DateFormat
@@ -1018,7 +1014,7 @@ class MainActivity : AppCompatActivity() {
                         if (fetch.kind == GmailFailureKind.AUTHENTICATION_REQUIRED) gmailSessionInvalid = true
                         val msg = gmailFailureMessage(fetch.kind)
                         finishGmailFlow(msg)
-                        showGmailFetchFailureDialog(msg)
+                        MainActivityDialogs.showGmailFetchFailureDialog(this@MainActivity, msg)
                     }
                     is GmailFetchResult.Messages -> {
                         val pendingEmails = fetch.emails.filterNot {
@@ -1082,72 +1078,21 @@ class MainActivity : AppCompatActivity() {
         GmailFailureKind.MALFORMED_RESPONSE -> "Gmail response could not be parsed."
     }
 
-    private fun showGmailSetupOrDemoDialog(statusCode: Int?) {
-        val isDeveloperError = statusCode == 10 || statusCode == GoogleSignInStatusCodes.DEVELOPER_ERROR
-        val message = if (isDeveloperError) {
-            "Google Sign-In returned Status 10 (OAuth Configuration Required).\n\n" +
-            "Direct Google OAuth in Android requires registering this APK's SHA-1 fingerprint in the Google Cloud Console for 'com.secureshield.ai'.\n\n" +
-            "You can test SecureShield AI's multi-engine threat detection immediately using the options below:"
-        } else {
-            "Google Sign-In returned status ${statusCode ?: "unknown"}.\n\n" +
-            "You can test threat scanning immediately with a sample phishing email or custom text:"
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("Gmail Protection & AI Scanner")
-            .setMessage(message)
-            .setPositiveButton("Scan Phishing Sample") { _, _ ->
-                scanDemoGmailMessage()
-            }
-            .setNeutralButton("Paste Text / URL") { _, _ ->
-                showCustomInputScanDialog()
-            }
-            .setNegativeButton("OAuth Setup Info") { _, _ ->
-                showOAuthSetupInfoDialog()
-            }
-            .show()
-    }
-
     private fun showCustomInputScanDialog() {
-        val inputEdit = EditText(this).apply {
-            hint = "Paste email subject & body, SMS, message, or URL..."
-            minLines = 4
-            setPadding(36, 36, 36, 36)
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-            setHintTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_muted))
-        }
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 20, 48, 10)
-            addView(inputEdit)
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("Custom Threat Analyzer")
-            .setMessage("Enter or paste any suspicious email, link, or message text to analyze with SecureShield AI:")
-            .setView(container)
-            .setPositiveButton("Scan with AI") { _, _ ->
-                val textToScan = inputEdit.text.toString().trim()
-                if (textToScan.isNotEmpty()) {
-                    lifecycleScope.launch {
-                        progressBar.visibility = View.VISIBLE
-                        badgeCategory.text = "Scanning..."
-                        textTarget.text = textToScan.take(120)
-                        val input = if (textToScan.startsWith("http://") || textToScan.startsWith("https://")) {
-                            ScanInput(url = textToScan)
-                        } else {
-                            ScanInput(text = textToScan)
-                        }
-                        executeScan(input, "Custom content scanned", "Custom", "manual").join()
-                        progressBar.visibility = View.GONE
-                    }
+        MainActivityDialogs.showCustomInputScanDialog(this) { textToScan ->
+            lifecycleScope.launch {
+                progressBar.visibility = View.VISIBLE
+                badgeCategory.text = "Scanning..."
+                textTarget.text = textToScan.take(120)
+                val input = if (textToScan.startsWith("http://") || textToScan.startsWith("https://")) {
+                    ScanInput(url = textToScan)
                 } else {
-                    Toast.makeText(this, "Please enter some text or URL to scan.", Toast.LENGTH_SHORT).show()
+                    ScanInput(text = textToScan)
                 }
+                executeScan(input, "Custom content scanned", "Custom", "manual").join()
+                progressBar.visibility = View.GONE
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
 
     private fun processSelectedFile(uri: Uri) {
@@ -1156,7 +1101,7 @@ class MainActivity : AppCompatActivity() {
         textFeedbackStatus.visibility = View.GONE
         badgeCategory.text = "Analyzing file..."
         lifecycleScope.launch {
-            when (val result = readSharedFile(uri.toString())) {
+            when (val result = SharedFileReader.readSharedFile(contentResolver, uri.toString())) {
                 is SharedFileReadResult.Success -> {
                     textTarget.text = "File: ${result.fileName}"
                     textTarget.visibility = View.VISIBLE
@@ -1170,32 +1115,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-    }
-
-    private fun showOAuthSetupInfoDialog() {
-        val sha1 = "7E:66:D5:FD:FA:DF:00:72:A9:5F:CA:1B:0E:63:39:A5:1F:4D:54:8C"
-        val packageName = "com.secureshield.ai"
-        val infoText = "Package Name:\n$packageName\n\nDebug SHA-1:\n$sha1\n\nTo enable live Google Sign-In on your device:\n1. Open Google Cloud Console -> APIs & Services -> Credentials\n2. Create an OAuth 2.0 Client ID for Android with the Package Name and SHA-1 above\n3. Enable the Gmail API (GMAIL_READONLY scope)"
-
-        AlertDialog.Builder(this)
-            .setTitle("OAuth 2.0 Registration Info")
-            .setMessage(infoText)
-            .setPositiveButton("Copy SHA-1") { _, _ ->
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                val clip = android.content.ClipData.newPlainText("SHA-1", sha1)
-                clipboard.setPrimaryClip(clip)
-                Toast.makeText(this, "SHA-1 copied to clipboard.", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Close", null)
-            .show()
-    }
-
-    private fun showGmailFetchFailureDialog(message: String) {
-        AlertDialog.Builder(this)
-            .setTitle("Gmail Scan")
-            .setMessage(message)
-            .setPositiveButton("OK", null)
-            .show()
     }
 
     private fun scanDemoGmailMessage(statusText: String = "DEMO MESSAGE - not from your inbox") {
@@ -1301,7 +1220,7 @@ class MainActivity : AppCompatActivity() {
     private fun handleIntent(intent: Intent) {
         if (intent.action != Intent.ACTION_SEND) return
 
-        val streamUri = getSharedStreamUri(intent)
+        val streamUri = SharedFileReader.getSharedStreamUri(intent)
         val sharedText = try {
             (intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
                 ?: intent.getCharSequenceExtra(Intent.EXTRA_HTML_TEXT))?.toString()
@@ -1330,7 +1249,10 @@ class MainActivity : AppCompatActivity() {
             dataUri = dataUri
         )
 
-        val result = SharedIntentRouter.dispatch(payload, ::readSharedFile) { input, kind ->
+        val result = SharedIntentRouter.dispatch(
+            payload,
+            { uriString -> SharedFileReader.readSharedFile(contentResolver, uriString) }
+        ) { input, kind ->
             progressBar.visibility = View.VISIBLE
             layoutFeedback.visibility = View.GONE
             textFeedbackStatus.visibility = View.GONE
@@ -1351,69 +1273,6 @@ class MainActivity : AppCompatActivity() {
             layoutFeedback.visibility = View.GONE
             textFeedbackStatus.visibility = View.GONE
             badgeCategory.text = result.message
-        }
-    }
-
-    private fun getSharedStreamUri(intent: Intent): Uri? = try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            (intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? Uri)
-        }
-    } catch (_: SecurityException) {
-        null
-    }
-
-    private fun readSharedFile(uriString: String): SharedFileReadResult {
-        val uri = Uri.parse(uriString)
-        var fileName = uri.lastPathSegment ?: "shared_file"
-        var reportedSize = -1L
-        try {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIndex >= 0) fileName = cursor.getString(nameIndex) ?: fileName
-                    if (sizeIndex >= 0) reportedSize = cursor.getLong(sizeIndex)
-                }
-            }
-        } catch (_: SecurityException) {
-            return SharedFileReadResult.Failure("Shared file permission was denied.")
-        } catch (_: Exception) {
-            return SharedFileReadResult.Failure("Shared file details could not be read.")
-        }
-
-        val maximumBytes = 10 * 1024 * 1024
-        if (reportedSize > maximumBytes) {
-            return SharedFileReadResult.Failure("Shared file is too large (maximum 10 MB).")
-        }
-
-        return try {
-            val content = contentResolver.openInputStream(uri)?.use { input ->
-                val output = ByteArrayOutputStream(minOf(maximumBytes, reportedSize.coerceAtLeast(0).toInt()))
-                val buffer = ByteArray(8192)
-                var totalBytes = 0
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    totalBytes += count
-                    if (totalBytes > maximumBytes) {
-                        return SharedFileReadResult.Failure("Shared file is too large (maximum 10 MB).")
-                    }
-                    output.write(buffer, 0, count)
-                }
-                fileBytesAsBackendJsonValue(output.toByteArray())
-            } ?: return SharedFileReadResult.Failure("Shared file could not be opened.")
-            SharedFileReadResult.Success(fileName, content)
-        } catch (_: SecurityException) {
-            SharedFileReadResult.Failure("Shared file permission was denied.")
-        } catch (error: IllegalArgumentException) {
-            SharedFileReadResult.Failure(error.message ?: "Unsupported shared file encoding.")
-        } catch (_: OutOfMemoryError) {
-            SharedFileReadResult.Failure("Shared file is too large to process.")
-        } catch (_: Exception) {
-            SharedFileReadResult.Failure("Shared file could not be read.")
         }
     }
 
@@ -1676,127 +1535,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyVerdictBadgeStyle(classification: String) {
-        when (classification.lowercase()) {
-            "safe" -> {
-                badgeCategory.setBackgroundResource(R.drawable.bg_badge_safe)
-                badgeCategory.setTextColor(ContextCompat.getColor(this, R.color.threat_safe))
-            }
-            "suspicious", "deceptive" -> {
-                badgeCategory.setBackgroundResource(R.drawable.bg_badge_warning)
-                badgeCategory.setTextColor(ContextCompat.getColor(this, R.color.threat_warning))
-            }
-            "phishing", "malware" -> {
-                badgeCategory.setBackgroundResource(R.drawable.bg_badge_threat)
-                badgeCategory.setTextColor(ContextCompat.getColor(this, R.color.threat_critical))
-            }
-            else -> {
-                badgeCategory.setBackgroundResource(R.drawable.bg_badge_neutral)
-                badgeCategory.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-            }
-        }
+        MainActivityDialogs.applyVerdictBadgeStyle(badgeCategory, classification)
     }
 
     private fun showScanDetailDialog(result: UnifiedScanResponse) {
-        val view = layoutInflater.inflate(R.layout.dialog_scan_details, null)
-        val badge = view.findViewById<TextView>(R.id.dialog_badge_classification)
-        val textRisk = view.findViewById<TextView>(R.id.dialog_text_risk_score)
-        val textConf = view.findViewById<TextView>(R.id.dialog_text_confidence)
-        val textTarget = view.findViewById<TextView>(R.id.dialog_text_target)
-        val textAction = view.findViewById<TextView>(R.id.dialog_text_action)
-        val textReasons = view.findViewById<TextView>(R.id.dialog_text_reasons)
-        val btnClose = view.findViewById<Button>(R.id.dialog_btn_close)
-
-        badge.text = result.classification.uppercase()
-        when (result.classification.lowercase()) {
-            "safe" -> {
-                badge.setBackgroundResource(R.drawable.bg_badge_safe)
-                badge.setTextColor(ContextCompat.getColor(this, R.color.threat_safe))
-            }
-            "suspicious", "deceptive" -> {
-                badge.setBackgroundResource(R.drawable.bg_badge_warning)
-                badge.setTextColor(ContextCompat.getColor(this, R.color.threat_warning))
-            }
-            "phishing", "malware" -> {
-                badge.setBackgroundResource(R.drawable.bg_badge_threat)
-                badge.setTextColor(ContextCompat.getColor(this, R.color.threat_critical))
-            }
-            else -> {
-                badge.setBackgroundResource(R.drawable.bg_badge_neutral)
-                badge.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-            }
-        }
-
-        val confidencePct = (result.risk_assessment.confidence * 100).toInt()
-        textRisk.text = "Risk Score: ${formatScore(result.risk_score)} / 100"
-        textConf.text = "Confidence: ${confidencePct}%"
-
-        val targetDisplay = this.textTarget.text.toString().takeIf { it.isNotBlank() } ?: "Scan ID: ${result.scan_id}"
-        textTarget.text = "Target: $targetDisplay"
-
-        textAction.text = result.risk_assessment.recommended_action.ifBlank { "No specific action required." }
-
-        val explanationLines = buildList {
-            addAll(result.risk_assessment.reasons)
-            if (result.risk_assessment.flags.isNotEmpty()) add("Indicators: ${result.risk_assessment.flags.joinToString()}")
-            result.risk_assessment.evidence.forEach { item ->
-                add(item.description?.takeIf(String::isNotBlank) ?: "${item.key}: ${item.value}")
-            }
-            result.warnings.forEach { add("Warning: $it") }
-        }.distinct()
-
-        textReasons.text = if (explanationLines.isNotEmpty()) explanationLines.joinToString("\n• ", prefix = "• ") else "No specific threat indicators triggered."
-
-        val containerEngines = view.findViewById<LinearLayout>(R.id.dialog_container_engines)
-        if (containerEngines != null && result.results.isNotEmpty()) {
-            containerEngines.removeAllViews()
-            result.results.forEach { engine ->
-                val engineRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(0, 10, 0, 10)
-                }
-                val headerRow = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                }
-                val nameView = TextView(this).apply {
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    text = engine.engine_name.replace("_", " ").replaceFirstChar { it.uppercase() }
-                    textSize = 13f
-                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
-                    setTypeface(null, android.graphics.Typeface.BOLD)
-                }
-                val isFlagged = engine.flags.isNotEmpty() || engine.risk_score >= 50f
-                val statusView = TextView(this).apply {
-                    text = if (isFlagged) "FLAGGED (${formatScore(engine.risk_score)})" else "CLEAN"
-                    textSize = 10f
-                    setTypeface(null, android.graphics.Typeface.BOLD)
-                    setTextColor(if (isFlagged) ContextCompat.getColor(this@MainActivity, R.color.threat_critical) else ContextCompat.getColor(this@MainActivity, R.color.threat_safe))
-                    setBackgroundResource(if (isFlagged) R.drawable.bg_badge_threat else R.drawable.bg_badge_safe)
-                    setPadding(16, 4, 16, 4)
-                }
-                headerRow.addView(nameView)
-                headerRow.addView(statusView)
-                engineRow.addView(headerRow)
-
-                if (engine.flags.isNotEmpty()) {
-                    val flagsView = TextView(this).apply {
-                        text = engine.flags.joinToString(" • ")
-                        textSize = 11f
-                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
-                        setPadding(0, 4, 0, 0)
-                    }
-                    engineRow.addView(flagsView)
-                }
-                containerEngines.addView(engineRow)
-            }
-        }
-
-        val dialog = AlertDialog.Builder(this)
-            .setView(view)
-            .create()
-
-        btnClose.setOnClickListener { dialog.dismiss() }
-        dialog.show()
+        MainActivityDialogs.showScanDetailDialog(this, result, textTarget.text.toString())
     }
 
     private fun handleServerUnavailable(onRetry: (() -> Unit)? = null) {
@@ -1808,127 +1551,13 @@ class MainActivity : AppCompatActivity() {
         textAction.text = "Check connection and retry"
         badgeCategory.setOnClickListener(null)
         textReasons.setOnClickListener(null)
-        showServerUnavailableDialog(onRetry)
-    }
-
-    private fun showServerUnavailableDialog(onRetry: (() -> Unit)? = null) {
-        AlertDialog.Builder(this)
-            .setTitle("Service Unavailable")
-            .setMessage("SecureShield protection service is unavailable. Please check your connection and try again.")
-            .setPositiveButton("Retry") { _, _ ->
-                onRetry?.invoke()
-            }
-            .setNegativeButton("Dismiss", null)
-            .show()
+        MainActivityDialogs.showServerUnavailableDialog(this, onRetry)
     }
 
     private fun showServerConfigDialog() {
-        val view = layoutInflater.inflate(R.layout.dialog_server_settings, null)
-        val editUrl = view.findViewById<EditText>(R.id.edit_server_url)
-        val textStatus = view.findViewById<TextView>(R.id.text_connection_status)
-        val btnTest = view.findViewById<Button>(R.id.btn_test_connection)
-        val btnSave = view.findViewById<Button>(R.id.btn_save_settings)
-        val btnUseCloud = view.findViewById<Button>(R.id.btn_use_cloud)
-        val btnResetDefault = view.findViewById<Button>(R.id.btn_reset_default)
-
-        var currentUrl = ServerSettings.getServerUrl(this)
-        if (!ServerSettings.isEmulator() && ServerSettings.isEmulatorLoopbackUrl(currentUrl)) {
-            currentUrl = ServerSettings.PRODUCTION_CLOUD_URL
-            ServerSettings.saveServerUrl(this, currentUrl)
+        MainActivityDialogs.showServerConfigDialog(this) {
+            updateSettingsTab()
         }
-        editUrl.setText(currentUrl)
-        editUrl.setSelection(editUrl.text.length)
-
-        btnUseCloud.setOnClickListener {
-            editUrl.setText(ServerSettings.PRODUCTION_CLOUD_URL)
-            editUrl.setSelection(editUrl.text.length)
-            btnTest.performClick()
-        }
-
-        btnResetDefault.setOnClickListener {
-            val target = if (!ServerSettings.isEmulator() && ServerSettings.isEmulatorLoopbackUrl(ServerSettings.getDefaultBaseUrl())) {
-                ServerSettings.PRODUCTION_CLOUD_URL
-            } else {
-                ServerSettings.getDefaultBaseUrl()
-            }
-            editUrl.setText(target)
-            editUrl.setSelection(editUrl.text.length)
-            textStatus.visibility = View.GONE
-        }
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Advanced / Developer Settings")
-            .setView(view)
-            .setNegativeButton("Cancel", null)
-            .create()
-
-        btnTest.setOnClickListener {
-            val candidateUrl = editUrl.text.toString().trim()
-            if (!ServerSettings.isValidServerUrl(candidateUrl)) {
-                textStatus.visibility = View.VISIBLE
-                textStatus.setTextColor(Color.RED)
-                textStatus.text = "Invalid URL format. Must start with http:// or https://"
-                return@setOnClickListener
-            }
-            if (!ServerSettings.isEmulator() && ServerSettings.isEmulatorLoopbackUrl(candidateUrl)) {
-                textStatus.visibility = View.VISIBLE
-                textStatus.setTextColor(Color.parseColor("#EF4444"))
-                textStatus.text = "10.0.2.2 only works inside Android Emulator. On a physical phone, tap '☁️ Use Cloud Backend' or use your Wi-Fi LAN IP."
-                return@setOnClickListener
-            }
-
-            btnTest.isEnabled = false
-            btnTest.text = "TESTING..."
-            textStatus.visibility = View.VISIBLE
-            textStatus.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-            textStatus.text = "Pinging endpoint (waking server if idle)..."
-
-            lifecycleScope.launch {
-                try {
-                    when (val result = ApiClient.testConnection(candidateUrl)) {
-                        is ProbeResult.Success -> {
-                            textStatus.setTextColor(Color.parseColor("#10B981"))
-                            textStatus.text = "✓ Connected! (Latency: ${result.latencyMs}ms)"
-                        }
-                        is ProbeResult.Failure -> {
-                            textStatus.setTextColor(Color.parseColor("#EF4444"))
-                            textStatus.text = "✗ Connection failed: ${result.message}"
-                        }
-                    }
-                } finally {
-                    btnTest.isEnabled = true
-                    btnTest.text = "TEST CONNECTION"
-                }
-            }
-        }
-
-        btnSave.setOnClickListener {
-            val candidateUrl = editUrl.text.toString().trim()
-            if (!ServerSettings.isValidServerUrl(candidateUrl)) {
-                textStatus.visibility = View.VISIBLE
-                textStatus.setTextColor(Color.parseColor("#EF4444"))
-                textStatus.text = "Invalid URL. Please enter a valid URL."
-                return@setOnClickListener
-            }
-            if (!ServerSettings.isEmulator() && ServerSettings.isEmulatorLoopbackUrl(candidateUrl)) {
-                textStatus.visibility = View.VISIBLE
-                textStatus.setTextColor(Color.parseColor("#EF4444"))
-                textStatus.text = "10.0.2.2 cannot be reached on a physical phone. Please use the Cloud Endpoint or your PC's Wi-Fi IP."
-                return@setOnClickListener
-            }
-            val saved = ServerSettings.saveServerUrl(this, candidateUrl)
-            if (saved) {
-                Toast.makeText(this, "Server URL updated to: ${ServerSettings.getServerUrl(this)}", Toast.LENGTH_SHORT).show()
-                updateSettingsTab()
-                dialog.dismiss()
-            } else {
-                textStatus.visibility = View.VISIBLE
-                textStatus.setTextColor(Color.parseColor("#EF4444"))
-                textStatus.text = "Could not save server URL."
-            }
-        }
-
-        dialog.show()
     }
 
     private fun isThreatClassification(classification: String): Boolean =
