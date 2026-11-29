@@ -250,6 +250,7 @@ PUBLIC_HEALTH_PATHS = {
     "/api/live",
     "/api/ready",
     "/api/threat-intelligence/status",
+    "/api/app/version",
     "/docs",
     "/openapi.json",
     "/redoc",

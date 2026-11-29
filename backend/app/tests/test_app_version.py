@@ -55,3 +55,21 @@ def test_app_version_advertises_valid_https_release(monkeypatch):
     assert data["latest_version_name"] == "1.0.6"
     assert data["apk_download_url"] == "https://releases.example.com/secureshield-1.0.6.apk"
     assert data["apk_sha256"] == "b" * 64
+
+
+def test_app_version_public_without_exposing_protected_routes(monkeypatch):
+    monkeypatch.setenv("API_KEY", "test-api-key")
+    monkeypatch.setenv("APP_LATEST_VERSION_CODE", "7")
+    monkeypatch.setenv("APP_LATEST_VERSION_NAME", "1.0.7")
+    monkeypatch.setenv("APP_APK_DOWNLOAD_URL", "https://releases.example.com/secureshield-1.0.7.apk")
+    monkeypatch.setenv("APP_APK_SHA256", "c" * 64)
+
+    client = TestClient(app)
+    resp = client.get("/api/app/version")
+    assert resp.status_code == 200
+    assert resp.json()["release_available"] is True
+    assert resp.json()["latest_version_code"] == 7
+
+    # Protected routes must still require authentication
+    scan_resp = client.post("/api/scan", json={"text": "hello"})
+    assert scan_resp.status_code == 401
