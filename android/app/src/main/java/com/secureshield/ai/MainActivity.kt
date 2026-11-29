@@ -113,6 +113,7 @@ class MainActivity : AppCompatActivity() {
     private var currentResultSourceType = "unknown"
     private var gmailScanInProgress = false
     private var gmailSessionInvalid = false
+    private var lastRateLimitToastMs = 0L
     private val feedbackSubmissionManager by lazy {
         FeedbackSubmissionManager { request -> ApiClient.api.sendFeedback(request) }
     }
@@ -1462,67 +1463,98 @@ class MainActivity : AppCompatActivity() {
                 badgeCategory.text = if (isPreflightThreat) "Verifying with Cloud AI..." else (if (!ApiClient.isServerAwake) "Waking server..." else "Scanning...")
                 textReasons.text = if (!ApiClient.isServerAwake) "Waking server..." else "Analyzing threat indicators via SecureShield AI..."
 
-                val result: UnifiedScanResponse = try {
-                    val response = withTimeout(12000L) {
-                        withContext(Dispatchers.IO) {
-                            ApiClient.api.scan(resolvedInput)
+                val scanCoordinator = ApiClient.scanCoordinator
+                val scanKey = scanCoordinator.buildKey(resolvedInput)
+                val cooldownSec = scanCoordinator.remainingCooldownSeconds()
+                val result: UnifiedScanResponse = if (cooldownSec > 0) {
+                    wakingTimer.cancel()
+                    preflightResult.copy(
+                        status = "local_heuristic_scan",
+                        warnings = preflightResult.warnings + listOf(
+                            "Cloud scanning temporarily limited",
+                            "Retry available in $cooldownSec seconds",
+                            "Offline protection remains active"
+                        )
+                    )
+                } else try {
+                    scanCoordinator.deduplicate(scanKey) {
+                        val response = withTimeout(12000L) {
+                            withContext(Dispatchers.IO) {
+                                ApiClient.api.scan(resolvedInput)
+                            }
                         }
-                    }
-                    val code = response.code()
-                    if (response.isSuccessful && response.body() != null) {
-                        ApiClient.isServerAwake = true
-                        wakingTimer.cancel()
-                        val parsed = UnifiedScanResponseParser.parse(response.body()!!)
-                        val fullStatus = if (parsed.skipped_engines > 0 || parsed.completed_engines < parsed.total_engines) {
-                            "partial_backend_scan"
+                        val code = response.code()
+                        if (response.isSuccessful && response.body() != null) {
+                            ApiClient.isServerAwake = true
+                            scanCoordinator.recordSuccess()
+                            wakingTimer.cancel()
+                            val parsed = UnifiedScanResponseParser.parse(response.body()!!)
+                            val fullStatus = if (parsed.skipped_engines > 0 || parsed.completed_engines < parsed.total_engines) {
+                                "partial_backend_scan"
+                            } else {
+                                "full_backend_scan"
+                            }
+                            parsed.copy(status = fullStatus)
+                        } else if (code == 401 || code == 403) {
+                            wakingTimer.cancel()
+                            android.util.Log.e("MainActivity", "Authentication failure (HTTP $code)")
+                            Toast.makeText(this@MainActivity, "Authentication failed (HTTP $code). Please check API credentials.", Toast.LENGTH_LONG).show()
+                            preflightResult.copy(
+                                status = "failed_scan",
+                                warnings = listOf("[Authentication Error] Server rejected request credentials (HTTP $code).")
+                            )
+                        } else if (code == 429) {
+                            wakingTimer.cancel()
+                            val retryAfter = response.headers()["Retry-After"]?.toIntOrNull()
+                            val waitSec = scanCoordinator.recordRateLimit(retryAfter)
+                            android.util.Log.w("MainActivity", "Rate limit exceeded (HTTP 429), retry in ${waitSec}s")
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastRateLimitToastMs >= 15_000L) {
+                                lastRateLimitToastMs = nowMs
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Cloud scanning temporarily limited. Retry available in $waitSec seconds.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            preflightResult.copy(
+                                status = "local_heuristic_scan",
+                                warnings = preflightResult.warnings + listOf(
+                                    "Cloud scanning temporarily limited",
+                                    "Retry available in $waitSec seconds",
+                                    "Offline protection remains active"
+                                )
+                            )
+                        } else if (code == 400 || code == 422) {
+                            wakingTimer.cancel()
+                            android.util.Log.w("MainActivity", "Invalid payload (HTTP $code)")
+                            Toast.makeText(this@MainActivity, "Scan payload rejected as invalid (HTTP $code).", Toast.LENGTH_LONG).show()
+                            preflightResult.copy(
+                                status = "failed_scan",
+                                warnings = listOf("[Invalid Input] Server rejected payload as invalid (HTTP $code).")
+                            )
                         } else {
-                            "full_backend_scan"
+                            wakingTimer.cancel()
+                            android.util.Log.w("MainActivity", "Cloud backend returned HTTP $code; using on-device heuristics with degraded status.")
+                            preflightResult.copy(
+                                status = "local_heuristic_scan",
+                                warnings = preflightResult.warnings + listOf(
+                                    "Some scanning engines could not complete verification",
+                                    "Offline protection remains active"
+                                )
+                            )
                         }
-                        parsed.copy(status = fullStatus)
-                    } else if (code == 401 || code == 403) {
-                        wakingTimer.cancel()
-                        android.util.Log.e("MainActivity", "Authentication failure (HTTP $code)")
-                        Toast.makeText(this@MainActivity, "Authentication failed (HTTP $code). Please check API credentials.", Toast.LENGTH_LONG).show()
-                        preflightResult.copy(
-                            status = "failed_scan",
-                            warnings = listOf("[Authentication Error] Server rejected request credentials (HTTP $code).")
-                        )
-                    } else if (code == 429) {
-                        wakingTimer.cancel()
-                        android.util.Log.w("MainActivity", "Rate limit exceeded (HTTP 429)")
-                        Toast.makeText(this@MainActivity, "Scan rate limit exceeded (HTTP 429). Please wait before retrying.", Toast.LENGTH_LONG).show()
-                        preflightResult.copy(
-                            status = "failed_scan",
-                            warnings = listOf("[Rate Limited] Request limit exceeded (HTTP 429).")
-                        )
-                    } else if (code == 400 || code == 422) {
-                        wakingTimer.cancel()
-                        android.util.Log.w("MainActivity", "Invalid payload (HTTP $code)")
-                        Toast.makeText(this@MainActivity, "Scan payload rejected as invalid (HTTP $code).", Toast.LENGTH_LONG).show()
-                        preflightResult.copy(
-                            status = "failed_scan",
-                            warnings = listOf("[Invalid Input] Server rejected payload as invalid (HTTP $code).")
-                        )
-                    } else {
-                        wakingTimer.cancel()
-                        android.util.Log.w("MainActivity", "Cloud backend returned HTTP $code; using on-device heuristics with degraded status.")
-                        preflightResult.copy(
-                            status = "local_heuristic_scan",
-                            warnings = preflightResult.warnings + listOf("[Degraded Protection] Cloud server error (HTTP $code). Completed using on-device heuristics.")
-                        )
                     }
                 } catch (e: Exception) {
                     wakingTimer.cancel()
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     android.util.Log.w("MainActivity", "Cloud connection offline or timed out; using on-device heuristics.")
-                    val warningMsg = if (e is kotlinx.coroutines.TimeoutCancellationException) {
-                        "[Degraded Protection] Connection to cloud backend timed out. Completed using on-device heuristics."
-                    } else {
-                        "[Degraded Protection] Cloud backend offline or unreachable. Completed using on-device heuristics."
-                    }
                     preflightResult.copy(
                         status = "local_heuristic_scan",
-                        warnings = preflightResult.warnings + listOf(warningMsg)
+                        warnings = preflightResult.warnings + listOf(
+                            "Some scanning engines could not complete verification",
+                            "Offline protection remains active"
+                        )
                     )
                 }
 
@@ -1553,21 +1585,37 @@ class MainActivity : AppCompatActivity() {
 
                 val isLocalFallback = result.status == "local_heuristic_scan" || result.scan_id.startsWith("local-")
                 val isScanFailed = result.status == "failed_scan"
+                val isRateLimited = result.warnings.any { it.contains("Cloud scanning temporarily limited", ignoreCase = true) }
+                val isPartialScan = result.status == "partial_backend_scan"
                 val sourceBadge = when {
                     isScanFailed -> "Failed"
+                    isRateLimited -> "Offline Protection"
                     isLocalFallback -> "Offline Fallback"
-                    result.status == "partial_backend_scan" -> "$categorySuffix (Partial)"
+                    isPartialScan -> "$categorySuffix (Partial)"
                     else -> categorySuffix
                 }
-                badgeCategory.text = if (isScanFailed) "Scan Incomplete ($sourceBadge)" else "${result.classification} ($sourceBadge)"
+                badgeCategory.text = when {
+                    isScanFailed -> "Scan Incomplete ($sourceBadge)"
+                    isRateLimited && !isThreatClassification(result.classification) -> "Cloud scanning temporarily limited"
+                    else -> "${result.classification} ($sourceBadge)"
+                }
                 applyVerdictBadgeStyle(result.classification)
 
                 val confidencePct = (result.risk_assessment.confidence * 100).toInt()
                 textScore.text = "Risk Score: ${formatScore(result.risk_score)} / 100 (Conf: ${confidencePct}%)"
                 val assessment = result.risk_assessment
+                val completedEngines = result.results.filter { it.status == "success" }.map { it.engine_name }
+                val incompleteEngines = result.results.filter { it.status == "partial" || it.status == "error" }.map { it.engine_name }
                 val explanationLines = buildList {
-                    if (isLocalFallback) {
-                        add("Limited offline check - cloud engines were not used")
+                    if (isRateLimited) {
+                        add("Cloud scanning temporarily limited")
+                        add("Offline protection remains active")
+                    } else if (isPartialScan) {
+                        add("Some scanning engines could not complete verification")
+                        if (completedEngines.isNotEmpty()) add("Completed: ${completedEngines.joinToString()}")
+                        if (incompleteEngines.isNotEmpty()) add("Incomplete: ${incompleteEngines.joinToString()}")
+                    } else if (isLocalFallback) {
+                        add("Offline protection remains active")
                     }
                     addAll(assessment.reasons)
                     if (assessment.flags.isNotEmpty()) add("Indicators: ${assessment.flags.joinToString()}")
@@ -1577,9 +1625,25 @@ class MainActivity : AppCompatActivity() {
                     result.warnings.forEach { add(it) }
                 }.distinct()
                 textReasons.text = if (explanationLines.isNotEmpty()) explanationLines.first() else "No threats detected."
-                if (isLocalFallback) {
-                    textAction.text = "Limited offline check - cloud engines were not used"
+                textAction.setOnClickListener(null)
+                if (isRateLimited) {
+                    val rem = scanCoordinator.remainingCooldownSeconds()
+                    textAction.text = if (rem > 0) "Retry available in $rem seconds (tap to retry when ready)" else "Tap to retry cloud verification"
                     textAction.visibility = View.VISIBLE
+                    textAction.setOnClickListener {
+                        val currentCooldown = scanCoordinator.remainingCooldownSeconds()
+                        if (currentCooldown > 0) {
+                            textAction.text = "Retry available in $currentCooldown seconds"
+                        } else {
+                            executeScan(resolvedInput, notifyTitle, categorySuffix, sourceType, onScanCompleted)
+                        }
+                    }
+                } else if (isLocalFallback) {
+                    textAction.text = "Offline protection remains active (tap to retry cloud scan)"
+                    textAction.visibility = View.VISIBLE
+                    textAction.setOnClickListener {
+                        executeScan(resolvedInput, notifyTitle, categorySuffix, sourceType, onScanCompleted)
+                    }
                 } else if (result.risk_assessment.recommended_action.isNotBlank()) {
                     textAction.text = result.risk_assessment.recommended_action
                     textAction.visibility = View.VISIBLE

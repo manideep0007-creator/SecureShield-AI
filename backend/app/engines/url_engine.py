@@ -444,12 +444,31 @@ def lexical_heuristics(url: str, is_whitelisted: bool = False, root_domain: str 
 
     return {"lexical_score": min(score, 1.0), "lexical_flags": flags, "evidence": evidence}
 
+from app.intelligence.provider_resilience import (
+    ProviderCallResult,
+    ResilientProviderClient,
+    parse_retry_after,
+)
+
+gsb_resilience = ResilientProviderClient(
+    "GSB",
+    cache_maxsize=1000,
+    cache_ttl_seconds=900.0,
+    max_concurrency=4,
+    max_retries=2,
+    base_backoff_seconds=0.5,
+    max_backoff_seconds=4.0,
+    circuit_failure_threshold=3,
+    circuit_cooldown_seconds=30.0,
+)
+
+
 async def check_google_safe_browsing(url: str) -> dict:
-    """Call the Google Safe Browsing API."""
+    """Call the Google Safe Browsing API with caching, deduplication, backoff, and circuit breaking."""
     api_key = settings.GOOGLE_SAFE_BROWSING_API_KEY
     if not api_key or api_key.strip() in ("", "dummy") or "your_" in api_key.lower():
         return {"gsb_score": 0.0, "error": "GSB_API_KEY_NOT_CONFIGURED"}
-        
+
     endpoint = f"https://safebrowsing.googleapis.com/v4/threatMatches:find?key={api_key}"
     payload = {
         "client": {"clientId": "SecureShieldAI", "clientVersion": "1.0"},
@@ -457,23 +476,41 @@ async def check_google_safe_browsing(url: str) -> dict:
             "threatTypes": ["MALWARE", "SOCIAL_ENGINEERING", "UNWANTED_SOFTWARE", "POTENTIALLY_HARMFUL_APPLICATION"],
             "platformTypes": ["ANY_PLATFORM"],
             "threatEntryTypes": ["URL"],
-            "threatEntries": [{"url": url}]
-        }
+            "threatEntries": [{"url": url}],
+        },
     }
-    
-    try:
-        async with httpx.AsyncClient() as client:
-            response = await client.post(endpoint, json=payload, timeout=5.0)
-            if response.status_code == 200:
-                data = response.json()
-                matches = data.get("matches", [])
-                if matches:
-                    threat_types = list(set([m["threatType"] for m in matches]))
-                    return {"gsb_score": 1.0, "gsb_threats": threat_types}
-                return {"gsb_score": 0.0, "gsb_threats": []}
-            return {"gsb_score": 0.0, "error": f"GSB_API_ERROR_{response.status_code}"}
-    except Exception as e:
-        return {"gsb_score": 0.0, "error": str(e)}
+
+    async def _call() -> ProviderCallResult:
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(endpoint, json=payload, timeout=5.0)
+                if response.status_code == 200:
+                    data = response.json()
+                    matches = data.get("matches", [])
+                    if matches:
+                        threat_types = list(set(m["threatType"] for m in matches))
+                        return ProviderCallResult(ok=True, status_code=200, data={"gsb_score": 1.0, "gsb_threats": threat_types})
+                    return ProviderCallResult(ok=True, status_code=200, data={"gsb_score": 0.0, "gsb_threats": []})
+
+                retry_after = None
+                if response.status_code == 429:
+                    retry_after = int(max(1.0, parse_retry_after(response.headers.get("Retry-After"), default=2.0)))
+                return ProviderCallResult(
+                    ok=False,
+                    status_code=response.status_code,
+                    error=f"GSB_API_ERROR_{response.status_code}",
+                    retry_after_seconds=retry_after,
+                )
+        except Exception as exc:
+            return ProviderCallResult(ok=False, status_code=None, error=str(exc))
+
+    res = await gsb_resilience.execute(url, _call)
+    if res.ok:
+        return res.data
+    out: dict = {"gsb_score": 0.0, "error": res.error or "GSB_UNAVAILABLE"}
+    if res.retry_after_seconds:
+        out["retry_after_seconds"] = res.retry_after_seconds
+    return out
 
 async def _get_domain_age_days(domain: str) -> int | None:
     try:

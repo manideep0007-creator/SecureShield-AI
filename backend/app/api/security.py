@@ -224,6 +224,7 @@ InMemoryRateLimiter = SharedRateLimiter
 # Shared limiters for sensitive actions (Phase 2: API Security & Rate Limiting)
 # Sensitive auth endpoints FAIL CLOSED if rate-limit storage fails.
 rate_limiter = SharedRateLimiter(max_requests=30, window_seconds=60.0, fail_closed=False)          # General scan
+network_reputation_limiter = SharedRateLimiter(max_requests=30, window_seconds=60.0, fail_closed=False)  # Isolated DNS Shield batch sync
 auth_login_limiter = SharedRateLimiter(max_requests=10, window_seconds=60.0, fail_closed=True)    # 10 attempts / min (Fail Closed)
 auth_register_limiter = SharedRateLimiter(max_requests=5, window_seconds=60.0, fail_closed=True)  # 5 registrations / min (Fail Closed)
 general_api_limiter = SharedRateLimiter(max_requests=60, window_seconds=60.0, fail_closed=False)   # 60 req / min
@@ -233,6 +234,7 @@ def init_rate_limiters() -> None:
     """Explicitly initializes all shared rate-limiter backends during application startup."""
     for limiter in (
         rate_limiter,
+        network_reputation_limiter,
         auth_login_limiter,
         auth_register_limiter,
         general_api_limiter,
@@ -408,20 +410,26 @@ class SecurityAndRateLimitMiddleware(BaseHTTPMiddleware):
             request.state.user = user
 
             # 5. Rate limiting per IP and per identity (User ID or API Key)
-            ip_allowed, ip_retry_after = rate_limiter.check_and_record(f"ip:{client_ip}", now=now)
+            # Isolate high-frequency DNS Shield reputation sync from /api/scan quota.
+            is_network_sync = path.startswith("/api/network/")
+            active_limiter = network_reputation_limiter if is_network_sync else rate_limiter
+            ip_bucket = f"net_ip:{client_ip}" if is_network_sync else f"ip:{client_ip}"
+
+            ip_allowed, ip_retry_after = active_limiter.check_and_record(ip_bucket, now=now)
             if not ip_allowed:
                 return JSONResponse(
                     status_code=429,
-                    content={"detail": "Rate limit exceeded. Please retry later."},
+                    content={"detail": "Rate limit exceeded. Please retry later.", "retry_after_seconds": ip_retry_after},
                     headers={"Retry-After": str(ip_retry_after)},
                 )
 
-            identity_key = f"usr:{user['user_id']}" if user else f"key:{api_key}"
-            id_allowed, id_retry_after = rate_limiter.check_and_record(identity_key, now=now)
+            base_identity = f"usr:{user['user_id']}" if user else f"key:{api_key}"
+            identity_key = f"net_{base_identity}" if is_network_sync else base_identity
+            id_allowed, id_retry_after = active_limiter.check_and_record(identity_key, now=now)
             if not id_allowed:
                 return JSONResponse(
                     status_code=429,
-                    content={"detail": "Rate limit exceeded. Please retry later."},
+                    content={"detail": "Rate limit exceeded. Please retry later.", "retry_after_seconds": id_retry_after},
                     headers={"Retry-After": str(id_retry_after)},
                 )
 

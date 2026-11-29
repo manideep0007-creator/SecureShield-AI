@@ -3,7 +3,7 @@ import time
 from fastapi.testclient import TestClient
 import pytest
 
-from app.api.security import rate_limiter
+from app.api.security import network_reputation_limiter, rate_limiter
 from app.intelligence.threat_feeds import threat_store
 from app.services.network_reputation import (
     NetworkReputationService,
@@ -18,9 +18,11 @@ def clean_reputation_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     network_reputation_service.clear_cache()
     rate_limiter.reset()
+    network_reputation_limiter.reset()
     yield
     network_reputation_service.clear_cache()
     rate_limiter.reset()
+    network_reputation_limiter.reset()
 
 
 def test_normalize_domain_handles_idn_and_invalid_inputs():

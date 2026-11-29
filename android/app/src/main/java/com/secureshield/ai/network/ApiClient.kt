@@ -132,6 +132,18 @@ interface SecureShieldApi {
     @retrofit2.http.GET("/health")
     suspend fun healthCheck(): Response<JsonObject>
 
+    @retrofit2.http.GET("/api/ready")
+    suspend fun readinessCheck(): Response<JsonObject>
+
+    @retrofit2.http.GET("/api/threat-intelligence/status")
+    suspend fun threatIntelligenceStatus(): Response<JsonObject>
+
+    @retrofit2.http.GET("/api/auth/me")
+    suspend fun getCurrentUser(): Response<JsonObject>
+
+    @retrofit2.http.GET("/api/app/version")
+    suspend fun getLatestAppVersion(): Response<JsonObject>
+
     @POST("/api/network/reputation/batch")
     suspend fun checkDomainReputationBatch(@Body request: BatchReputationRequest): Response<BatchReputationResponse>
 }
@@ -260,6 +272,8 @@ object ApiClient {
     @Volatile
     var authTokenProvider: (() -> String?)? = null
 
+    val scanCoordinator = ScanRequestCoordinator()
+
     val baseUrl: String
         get() = customBaseUrl ?: BuildConfig.BASE_URL
 
@@ -309,6 +323,7 @@ object ApiClient {
             customBaseUrl = null
             currentApi = null
             isServerAwake = false
+            scanCoordinator.reset()
         }
     }
 
@@ -345,42 +360,57 @@ object ApiClient {
      * - Throws explicit ScanAuthException, ScanRateLimitException, ScanInvalidInputException on 401/403/429/422.
      */
     suspend fun scanWithFallback(input: ScanInput): UnifiedScanResponse = withContext(Dispatchers.IO) {
+        val scanKey = scanCoordinator.buildKey(input)
+        val cooldownSec = scanCoordinator.remainingCooldownSeconds()
+        if (cooldownSec > 0) {
+            throw ScanRateLimitException(
+                "Cloud scanning temporarily limited. Retry available in $cooldownSec seconds.",
+                cooldownSec
+            )
+        }
         try {
-            val response = withTimeout(10000L) {
-                api.scan(input)
-            }
-            val code = response.code()
-            when {
-                response.isSuccessful && response.body() != null -> {
-                    isServerAwake = true
-                    val parsed = UnifiedScanResponseParser.parse(response.body()!!)
-                    val determinedStatus = if (parsed.skipped_engines > 0 || parsed.completed_engines < parsed.total_engines) {
-                        "partial_backend_scan"
-                    } else {
-                        "full_backend_scan"
+            scanCoordinator.deduplicate(scanKey) {
+                val response = withTimeout(10000L) {
+                    api.scan(input)
+                }
+                val code = response.code()
+                when {
+                    response.isSuccessful && response.body() != null -> {
+                        isServerAwake = true
+                        scanCoordinator.recordSuccess()
+                        val parsed = UnifiedScanResponseParser.parse(response.body()!!)
+                        val determinedStatus = if (parsed.skipped_engines > 0 || parsed.completed_engines < parsed.total_engines) {
+                            "partial_backend_scan"
+                        } else {
+                            "full_backend_scan"
+                        }
+                        parsed.copy(status = determinedStatus)
                     }
-                    return@withContext parsed.copy(status = determinedStatus)
-                }
-                code == 401 || code == 403 -> {
-                    throw ScanAuthException("Defense server rejected authorization credentials (HTTP $code).")
-                }
-                code == 429 -> {
-                    val retryAfter = response.headers()["Retry-After"]?.toIntOrNull() ?: 60
-                    throw ScanRateLimitException("Scan rate limit exceeded (HTTP 429). Retry in $retryAfter seconds.", retryAfter)
-                }
-                code == 400 || code == 422 -> {
-                    throw ScanInvalidInputException("Defense server rejected scan payload as invalid (HTTP $code).")
-                }
-                else -> {
-                    // Cloud 5xx or server gateway error -> degraded fallback
-                    val fallback = OnDeviceHeuristicEngine.scan(input)
-                    val warnings = fallback.warnings + listOf(
-                        "[Degraded Protection] Cloud defense backend unavailable (HTTP $code). Completed using on-device heuristics."
-                    )
-                    return@withContext fallback.copy(
-                        status = "local_heuristic_scan",
-                        warnings = warnings
-                    )
+                    code == 401 || code == 403 -> {
+                        throw ScanAuthException("Defense server rejected authorization credentials (HTTP $code).")
+                    }
+                    code == 429 -> {
+                        val headerRetry = response.headers()["Retry-After"]?.toIntOrNull()
+                        val waitSec = scanCoordinator.recordRateLimit(headerRetry)
+                        throw ScanRateLimitException(
+                            "Cloud scanning temporarily limited. Retry available in $waitSec seconds.",
+                            waitSec
+                        )
+                    }
+                    code == 400 || code == 422 -> {
+                        throw ScanInvalidInputException("Defense server rejected scan payload as invalid (HTTP $code).")
+                    }
+                    else -> {
+                        // Cloud 5xx or server gateway error -> degraded fallback
+                        val fallback = OnDeviceHeuristicEngine.scan(input)
+                        val warnings = fallback.warnings + listOf(
+                            "[Degraded Protection] Some scanning engines could not complete verification. Offline protection remains active (HTTP $code)."
+                        )
+                        fallback.copy(
+                            status = "local_heuristic_scan",
+                            warnings = warnings
+                        )
+                    }
                 }
             }
         } catch (e: ScanException) {
