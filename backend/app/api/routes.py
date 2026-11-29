@@ -25,6 +25,47 @@ def api_health():
     return {"status": "running", "project": settings.PROJECT_NAME}
 
 
+@router.get("/app/version")
+def api_app_version():
+    """Returns latest Android release metadata for seamless update checks.
+
+    Never advertises a downloadable release unless both an HTTPS APK URL and
+    a valid 64-hex SHA-256 checksum are explicitly configured.
+    """
+    import os
+    import re
+
+    download_url = (os.getenv("APP_APK_DOWNLOAD_URL") or "").strip() or None
+    sha256 = (os.getenv("APP_APK_SHA256") or "").strip().lower() or None
+    has_valid_url = bool(download_url and download_url.startswith("https://"))
+    has_valid_sha = bool(sha256 and re.fullmatch(r"[0-9a-f]{64}", sha256))
+    release_available = has_valid_url and has_valid_sha
+
+    if not release_available:
+        return {
+            "release_available": False,
+            "latest_version_code": None,
+            "latest_version_name": None,
+            "min_supported_version_code": int(os.getenv("APP_MIN_SUPPORTED_VERSION_CODE", "1")),
+            "apk_download_url": None,
+            "apk_sha256": None,
+            "release_notes": None,
+        }
+
+    return {
+        "release_available": True,
+        "latest_version_code": int(os.getenv("APP_LATEST_VERSION_CODE", "6")),
+        "latest_version_name": os.getenv("APP_LATEST_VERSION_NAME", "1.0.6"),
+        "min_supported_version_code": int(os.getenv("APP_MIN_SUPPORTED_VERSION_CODE", "1")),
+        "apk_download_url": download_url,
+        "apk_sha256": sha256,
+        "release_notes": os.getenv(
+            "APP_RELEASE_NOTES",
+            "Device-wide DNS protection, Google Sign-In hardening, and seamless updates."
+        ),
+    }
+
+
 @router.get("/ready")
 def api_ready():
     """API-prefixed readiness check delegating to core readiness probe."""

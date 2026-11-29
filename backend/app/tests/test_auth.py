@@ -23,7 +23,9 @@ client = TestClient(app)
 
 
 @pytest.fixture(autouse=True)
-def setup_auth():
+def setup_auth(monkeypatch):
+    from app.config.config import settings
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "expected-client-id.apps.googleusercontent.com")
     init_auth_db()
     try:
         with sqlite3.connect(get_auth_db_path()) as conn:
