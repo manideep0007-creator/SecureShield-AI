@@ -119,6 +119,8 @@ class ResilientProviderClient:
 
     def _record_retryable_failure(self, retry_after: float | None = None) -> None:
         self._consecutive_failures += 1
+        if retry_after and retry_after >= 5.0:
+            self._circuit_open_until = max(self._circuit_open_until, self._clock() + retry_after)
         if self._consecutive_failures >= self._failure_threshold:
             cooldown = max(self._circuit_cooldown, retry_after or 0.0)
             self._circuit_open_until = max(self._circuit_open_until, self._clock() + cooldown)

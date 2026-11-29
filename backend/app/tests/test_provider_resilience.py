@@ -119,7 +119,7 @@ async def test_circuit_breaker_opens_on_repeated_429():
     async def fn() -> ProviderCallResult:
         nonlocal calls
         calls += 1
-        return ProviderCallResult(ok=False, data={}, status_code=429, error="429", retry_after_seconds=20)
+        return ProviderCallResult(ok=False, data={}, status_code=429, error="429")
 
     await client.execute("k1", fn)
     await client.execute("k2", fn)
@@ -131,6 +131,21 @@ async def test_circuit_breaker_opens_on_repeated_429():
     assert fast_fail.ok is False
     assert fast_fail.error == "TEST_CIRCUIT_OPEN"
     assert calls == 2
+
+    # Explicit Retry-After >= 5s opens cooldown immediately on first 429
+    client.reset()
+    calls = 0
+
+    async def fn_retry_after() -> ProviderCallResult:
+        nonlocal calls
+        calls += 1
+        return ProviderCallResult(ok=False, data={}, status_code=429, error="429", retry_after_seconds=20)
+
+    await client.execute("k4", fn_retry_after)
+    assert client.circuit_remaining_seconds() == 20
+    fast_fail2 = await client.execute("k5", fn_retry_after)
+    assert fast_fail2.error == "TEST_CIRCUIT_OPEN"
+    assert calls == 1
 
 
 @pytest.mark.asyncio

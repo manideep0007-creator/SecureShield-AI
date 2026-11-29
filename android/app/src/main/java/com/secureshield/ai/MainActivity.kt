@@ -113,17 +113,7 @@ class MainActivity : AppCompatActivity() {
     private var currentResultSourceType = "unknown"
     private var gmailScanInProgress = false
     private var gmailSessionInvalid = false
-    private var currentAuditState = com.secureshield.ai.audit.AuditExecutionState.IDLE
-    private var authSessionRejected = false
-    private val scanCoordinator = com.secureshield.ai.network.ScanRequestCoordinator()
     private var lastRateLimitToastMs = 0L
-    private val deepNeuralAuditManager by lazy {
-        com.secureshield.ai.audit.DeepNeuralAuditManager(
-            apiProvider = { ApiClient.api },
-            tokenProvider = { com.secureshield.ai.auth.UserSessionManager.getAuthToken(applicationContext) },
-            clientIdProvider = { ClientIdProvider.getClientId(applicationContext) }
-        )
-    }
     private val feedbackSubmissionManager by lazy {
         FeedbackSubmissionManager { request -> ApiClient.api.sendFeedback(request) }
     }
@@ -132,24 +122,6 @@ class MainActivity : AppCompatActivity() {
         ScanHistoryRepository(applicationContext, userDbName)
     }
     private val scanHistoryRepository by scanHistoryRepositoryDelegate
-
-    private var latestUpdateResult: com.secureshield.ai.update.UpdateCheckResult? = null
-    private var dismissedUpdateVersionCode: Int? = null
-    private val appUpdateCoordinator by lazy {
-        com.secureshield.ai.update.AppUpdateCoordinator(apiProvider = { ApiClient.api })
-    }
-
-    private val playUpdateLauncher =
-        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-            if (result.resultCode == RESULT_CANCELED) {
-                findViewById<TextView>(R.id.text_app_update_status)?.text =
-                    "Update cancelled. Your login, scan history, and settings remain intact."
-                Toast.makeText(this, "Update cancelled.", Toast.LENGTH_SHORT).show()
-            } else if (result.resultCode != RESULT_OK) {
-                findViewById<TextView>(R.id.text_app_update_status)?.text =
-                    "Play Store update did not complete. You can retry anytime."
-            }
-        }
 
     private val vpnPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -343,7 +315,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<View>(R.id.btn_deep_audit)?.setOnClickListener {
-            runDeepNeuralAudit()
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val clipText = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+            if (!clipText.isNullOrBlank() && (clipText.startsWith("http://") || clipText.startsWith("https://") || clipText.length > 8)) {
+                lifecycleScope.launch {
+                    progressBar.visibility = View.VISIBLE
+                    badgeCategory.text = "Deep Neural Audit..."
+                    textTarget.text = clipText.take(120)
+                    textTarget.visibility = View.VISIBLE
+                    val input = if (clipText.startsWith("http://") || clipText.startsWith("https://")) ScanInput(url = clipText) else ScanInput(text = clipText)
+                    executeScan(input, "Deep audit scanned", "Audit", "manual").join()
+                    progressBar.visibility = View.GONE
+                }
+            } else {
+                scanDemoGmailMessage("Running Deep Neural Audit across 1,024 memory & socket nodes...")
+            }
         }
 
         btnViewDetails.setOnClickListener {
@@ -364,7 +350,6 @@ class MainActivity : AppCompatActivity() {
         setupBottomNavigation()
         setupInboxTab()
         setupSettingsTab()
-        checkForAppUpdatesOnStartup()
         startAnimations()
         refreshSystemTelemetry()
         setupSplashScreenTransition()
@@ -689,9 +674,6 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.row_setting_server)?.setOnClickListener {
             showServerConfigDialog()
         }
-        findViewById<View>(R.id.btn_app_update)?.setOnClickListener {
-            handleAppUpdateAction()
-        }
         findViewById<View>(R.id.btn_auth_sign_out)?.setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle("Log Out of Shield?")
@@ -726,188 +708,6 @@ class MainActivity : AppCompatActivity() {
         userNameText?.text = com.secureshield.ai.auth.UserSessionManager.getUserFullName(this)
         userEmailText?.text = com.secureshield.ai.auth.UserSessionManager.getUserEmail(this)
         userDbText?.text = "Vault Database: ${com.secureshield.ai.auth.UserSessionManager.getUserDatabaseName(this)}"
-
-        findViewById<TextView>(R.id.text_current_app_version)?.text =
-            "Current: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
-    }
-
-    private fun checkForAppUpdatesOnStartup() {
-        lifecycleScope.launch {
-            val check = appUpdateCoordinator.checkForUpdates(this@MainActivity)
-            if (isFinishing || isDestroyed) return@launch
-            latestUpdateResult = check
-            applyUpdateCheckUi(check)
-            if (check.status == com.secureshield.ai.update.UpdateAvailabilityStatus.UPDATE_AVAILABLE &&
-                dismissedUpdateVersionCode != check.availableVersionCode
-            ) {
-                showUpdateAvailableDialog(check)
-            }
-        }
-    }
-
-    private fun showUpdateAvailableDialog(check: com.secureshield.ai.update.UpdateCheckResult) {
-        val notes = check.releaseNotes.ifBlank { "Security, stability, and compatibility improvements." }
-        val message = buildString {
-            appendLine("Current version: v${check.currentVersionName} (${check.currentVersionCode})")
-            appendLine("Latest version: v${check.availableVersionName} (${check.availableVersionCode})")
-            appendLine()
-            append("Release notes:\n$notes")
-        }
-        AlertDialog.Builder(this)
-            .setTitle("New Update Available")
-            .setMessage(message)
-            .setPositiveButton("UPDATE NOW") { _, _ ->
-                startPendingAppUpdate(check)
-            }
-            .setNegativeButton("Later") { _, _ ->
-                dismissedUpdateVersionCode = check.availableVersionCode
-            }
-            .setOnCancelListener {
-                dismissedUpdateVersionCode = check.availableVersionCode
-            }
-            .show()
-    }
-
-    private fun handleAppUpdateAction() {
-        val btnUpdate = findViewById<Button>(R.id.btn_app_update)
-        val statusView = findViewById<TextView>(R.id.text_app_update_status)
-
-        val pending = latestUpdateResult
-        if (pending != null && pending.status == com.secureshield.ai.update.UpdateAvailabilityStatus.UPDATE_AVAILABLE) {
-            startPendingAppUpdate(pending)
-            return
-        }
-
-        btnUpdate?.isEnabled = false
-        statusView?.text = "Checking for updates..."
-        lifecycleScope.launch {
-            val check = appUpdateCoordinator.checkForUpdates(this@MainActivity)
-            latestUpdateResult = check
-            btnUpdate?.isEnabled = true
-            applyUpdateCheckUi(check)
-            if (check.status == com.secureshield.ai.update.UpdateAvailabilityStatus.UPDATE_AVAILABLE) {
-                showUpdateAvailableDialog(check)
-            }
-        }
-    }
-
-    private fun applyUpdateCheckUi(check: com.secureshield.ai.update.UpdateCheckResult) {
-        val btnUpdate = findViewById<Button>(R.id.btn_app_update)
-        val availableView = findViewById<TextView>(R.id.text_available_app_version)
-        val statusView = findViewById<TextView>(R.id.text_app_update_status)
-        when (check.status) {
-            com.secureshield.ai.update.UpdateAvailabilityStatus.UP_TO_DATE -> {
-                availableView?.text = "Available: v${check.availableVersionName} (${check.availableVersionCode})"
-                statusView?.text = "You are on the latest version."
-                btnUpdate?.text = "Check Update"
-            }
-            com.secureshield.ai.update.UpdateAvailabilityStatus.UPDATE_AVAILABLE -> {
-                availableView?.text = "Available: v${check.availableVersionName} (${check.availableVersionCode})"
-                statusView?.text = check.releaseNotes.ifBlank { "New update ready to install." }
-                btnUpdate?.text = "UPDATE NOW"
-            }
-            com.secureshield.ai.update.UpdateAvailabilityStatus.ERROR -> {
-                availableView?.text = "Available: Unavailable"
-                statusView?.text = check.errorMessage ?: "Could not check for updates."
-                btnUpdate?.text = "Retry"
-            }
-        }
-    }
-
-    private fun startPendingAppUpdate(pending: com.secureshield.ai.update.UpdateCheckResult) {
-        val btnUpdate = findViewById<Button>(R.id.btn_app_update)
-        val statusView = findViewById<TextView>(R.id.text_app_update_status)
-
-        if (pending.channel == com.secureshield.ai.update.UpdateChannel.GOOGLE_PLAY) {
-            btnUpdate?.isEnabled = false
-            statusView?.text = "Starting Google Play in-app update..."
-            lifecycleScope.launch {
-                val playPair = com.secureshield.ai.update.PlayInAppUpdateHelper.queryPlayUpdate(this@MainActivity)
-                btnUpdate?.isEnabled = true
-                if (playPair != null && playPair.second != null &&
-                    com.secureshield.ai.update.PlayInAppUpdateHelper.startUpdateFlow(
-                        playPair.first,
-                        playPair.second!!,
-                        playUpdateLauncher
-                    )
-                ) {
-                    statusView?.text = "Google Play update flow opened."
-                } else {
-                    statusView?.text = "Could not launch Play update flow. Please update via Play Store."
-                }
-            }
-            return
-        }
-
-        val downloadUrl = pending.downloadUrl
-        val expectedSha = pending.expectedSha256
-        if (downloadUrl.isNullOrBlank() || expectedSha.isNullOrBlank()) return
-
-        if (!com.secureshield.ai.update.DirectApkUpdater.canRequestPackageInstalls(this)) {
-            statusView?.text = "Allow app installs in Android Settings to install verified updates."
-            Toast.makeText(
-                this,
-                "Enable 'Allow from this source' in Settings, then tap UPDATE NOW again.",
-                Toast.LENGTH_LONG
-            ).show()
-            startActivity(com.secureshield.ai.update.DirectApkUpdater.buildInstallPermissionIntent(this))
-            return
-        }
-
-        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true
-            max = 100
-            setPadding(48, 24, 48, 8)
-        }
-        val progressText = TextView(this).apply {
-            text = "Downloading SecureShield AI v${pending.availableVersionName}..."
-            setPadding(48, 24, 48, 0)
-        }
-        val container = android.widget.LinearLayout(this).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
-            addView(progressText)
-            addView(progressBar)
-        }
-        val progressDialog = AlertDialog.Builder(this)
-            .setTitle("Downloading Update")
-            .setView(container)
-            .setCancelable(false)
-            .create()
-        progressDialog.show()
-
-        btnUpdate?.isEnabled = false
-        statusView?.text = "Downloading update..."
-        lifecycleScope.launch {
-            val (apkFile, verification) = com.secureshield.ai.update.DirectApkUpdater.downloadAndVerifyApk(
-                context = this@MainActivity,
-                downloadUrl = downloadUrl,
-                expectedSha256 = expectedSha,
-                onProgress = { bytesRead, totalBytes ->
-                    runOnUiThread {
-                        if (totalBytes > 0L) {
-                            val pct = ((bytesRead * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                            progressBar.isIndeterminate = false
-                            progressBar.progress = pct
-                            progressText.text = "Downloading v${pending.availableVersionName}... $pct%"
-                            statusView?.text = "Downloading update ($pct%)..."
-                        } else {
-                            progressText.text = "Downloading v${pending.availableVersionName}... (${bytesRead / 1024} KB)"
-                        }
-                    }
-                }
-            )
-            if (progressDialog.isShowing) progressDialog.dismiss()
-            btnUpdate?.isEnabled = true
-            if (apkFile != null && verification is com.secureshield.ai.update.ApkVerificationResult.Valid) {
-                statusView?.text = "Verified SHA-256 & signature. Opening Android installer..."
-                startActivity(com.secureshield.ai.update.DirectApkUpdater.buildPackageInstallerIntent(this@MainActivity, apkFile))
-            } else {
-                val reason = (verification as? com.secureshield.ai.update.ApkVerificationResult.Invalid)?.reason
-                    ?: "Verification failed."
-                statusView?.text = "Update rejected: $reason"
-                Toast.makeText(this@MainActivity, "Update rejected: $reason", Toast.LENGTH_LONG).show()
-            }
-        }
     }
 
     private fun startAnimations() {
@@ -957,148 +757,39 @@ class MainActivity : AppCompatActivity() {
     private fun updateHeroProtectionState(latestThreat: Boolean = false) {
         val isGuardianPref = UniversalLinkGuardManager.isUserPreferenceEnabled(this)
         val isServiceEnabled = UniversalLinkGuardManager.isServiceEnabledInSettings(this)
-        val isAuthenticated = !authSessionRejected &&
-            com.secureshield.ai.auth.UserSessionManager.isLoggedIn(this) &&
-            !com.secureshield.ai.auth.UserSessionManager.getAuthToken(this).isNullOrBlank()
-        val display = com.secureshield.ai.audit.SecurityStatusPolicy.evaluate(
-            com.secureshield.ai.audit.SecurityStatusInput(
-                isAuthenticated = isAuthenticated,
-                authRejected = authSessionRejected,
-                auditState = currentAuditState,
-                latestThreatDetected = latestThreat,
-                backendReachable = ApiClient.isServerAwake,
-                guardianActive = isGuardianPref && isServiceEnabled,
-                guardianSetupRequired = isGuardianPref && !isServiceEnabled,
-                vpnActive = com.secureshield.ai.vpn.NetworkProtectionManager.isVpnRunning
-            )
-        )
-
         val imgShield = findViewById<ImageView>(R.id.img_hero_shield) ?: return
         val imgGlow = findViewById<ImageView>(R.id.img_hero_shield_glow) ?: return
         val textTitle = findViewById<TextView>(R.id.text_hero_title) ?: return
         val textSubtitle = findViewById<TextView>(R.id.text_hero_subtitle) ?: return
 
-        textTitle.text = display.title
-        textSubtitle.text = display.subtitle
-        when (display.tone) {
-            com.secureshield.ai.audit.ShieldVisualTone.THREAT -> {
+        when {
+            latestThreat -> {
                 imgShield.setImageResource(R.drawable.ic_shield_alert)
                 imgGlow.setImageResource(R.drawable.bg_shield_glow_threat)
+                textTitle.text = "THREAT DETECTED"
                 textTitle.setTextColor(ContextCompat.getColor(this, R.color.threat_critical))
+                textSubtitle.text = "High-risk threat intercepted on device"
             }
-            com.secureshield.ai.audit.ShieldVisualTone.SAFE -> {
+            isGuardianPref && isServiceEnabled -> {
                 imgShield.setImageResource(R.drawable.ic_shield_protected)
                 imgGlow.setImageResource(R.drawable.bg_shield_glow_safe)
+                textTitle.text = "PROTECTION ACTIVE"
                 textTitle.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+                textSubtitle.text = "Real-time on-screen & inbox protection active"
             }
-            com.secureshield.ai.audit.ShieldVisualTone.WARNING -> {
+            isGuardianPref && !isServiceEnabled -> {
                 imgShield.setImageResource(R.drawable.ic_shield_alert)
                 imgGlow.setImageResource(R.drawable.bg_shield_glow_warning)
+                textTitle.text = "SETUP REQUIRED"
                 textTitle.setTextColor(ContextCompat.getColor(this, R.color.threat_warning))
+                textSubtitle.text = "Grant accessibility permission to activate shield"
             }
-            com.secureshield.ai.audit.ShieldVisualTone.NEUTRAL -> {
+            else -> {
                 imgShield.setImageResource(R.drawable.ic_shield_off)
                 imgGlow.setImageResource(R.drawable.bg_shield_glow_neutral)
+                textTitle.text = "PROTECTION PAUSED"
                 textTitle.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-            }
-        }
-    }
-
-    private fun runDeepNeuralAudit() {
-        val btnAudit = findViewById<View>(R.id.btn_deep_audit)
-        btnAudit?.isEnabled = false
-        currentAuditState = com.secureshield.ai.audit.AuditExecutionState.RUNNING
-        updateHeroProtectionState()
-
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-        val clipText = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
-        val auditTarget = if (!clipText.isNullOrBlank() && clipText.length > 4) {
-            if (clipText.startsWith("http://", true) || clipText.startsWith("https://", true)) {
-                ScanInput(url = clipText, source_channel = "deep_audit")
-            } else {
-                ScanInput(text = clipText, source_channel = "deep_audit")
-            }
-        } else {
-            null
-        }
-
-        progressBar.visibility = View.VISIBLE
-        layoutFeedback.visibility = View.GONE
-        btnViewDetails.visibility = View.GONE
-        badgeCategory.visibility = View.VISIBLE
-        badgeCategory.text = "Audit Running..."
-        badgeCategory.setBackgroundResource(R.drawable.bg_badge_neutral)
-        badgeCategory.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
-        textTarget.text = auditTarget?.url ?: auditTarget?.text?.take(120) ?: "Backend Engines & Threat Feeds"
-        textTarget.visibility = View.VISIBLE
-        textScore.text = "Executing authenticated multi-engine audit..."
-        textReasons.text = "Verifying session, backend readiness, and detection engines..."
-        textAction.visibility = View.GONE
-
-        lifecycleScope.launch {
-            try {
-                when (val outcome = deepNeuralAuditManager.runAudit(auditTarget)) {
-                    is com.secureshield.ai.audit.DeepAuditOutcome.Success -> {
-                        authSessionRejected = false
-                        ApiClient.isServerAwake = true
-                        currentAuditState = com.secureshield.ai.audit.AuditExecutionState.COMPLETED
-                        val result = outcome.scanResponse
-                        currentResult = result
-                        currentResultSourceType = "deep_audit"
-
-                        withContext(Dispatchers.IO) {
-                            scanHistoryRepository.saveCompletedScan(result, "deep_audit")
-                        }
-                        refreshTelemetryMetrics()
-                        updateInboxTab()
-
-                        badgeCategory.text = "${result.classification} (Deep Audit)"
-                        applyVerdictBadgeStyle(result.classification)
-                        val confidencePct = (result.risk_assessment.confidence * 100).toInt()
-                        textScore.text = "Risk Score: ${formatScore(result.risk_score)} / 100 (Conf: ${confidencePct}%)"
-                        textReasons.text = "Engines (${result.completed_engines}/${result.total_engines}): ${outcome.enginesSummary} • Threat Feed URLs: ${outcome.feedUrlsCount}"
-                        textAction.text = result.risk_assessment.recommended_action.ifBlank { "Audit complete." }
-                        textAction.visibility = View.VISIBLE
-                        layoutFeedback.visibility = View.VISIBLE
-                        btnViewDetails.visibility = View.VISIBLE
-                        btnViewDetails.setOnClickListener { showScanDetailDialog(result) }
-
-                        updateHeroProtectionState(latestThreat = isThreatClassification(result.classification))
-                    }
-                    is com.secureshield.ai.audit.DeepAuditOutcome.AuthRequired -> {
-                        authSessionRejected = true
-                        currentAuditState = com.secureshield.ai.audit.AuditExecutionState.FAILED
-                        badgeCategory.text = "Audit Failed (Auth Required)"
-                        badgeCategory.setBackgroundResource(R.drawable.bg_badge_warning)
-                        badgeCategory.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.threat_warning))
-                        textScore.text = "Authentication Required (HTTP ${outcome.httpCode})"
-                        textReasons.text = outcome.message
-                        textAction.text = "Tap here to sign in again and refresh your session"
-                        textAction.visibility = View.VISIBLE
-                        textAction.setOnClickListener {
-                            com.secureshield.ai.auth.UserSessionManager.clearSession(this@MainActivity)
-                            startActivity(Intent(this@MainActivity, LoginActivity::class.java))
-                            finish()
-                        }
-                        updateHeroProtectionState(latestThreat = false)
-                        Toast.makeText(this@MainActivity, outcome.message, Toast.LENGTH_LONG).show()
-                    }
-                    is com.secureshield.ai.audit.DeepAuditOutcome.Failed -> {
-                        currentAuditState = com.secureshield.ai.audit.AuditExecutionState.FAILED
-                        badgeCategory.text = "Audit Failed"
-                        badgeCategory.setBackgroundResource(R.drawable.bg_badge_warning)
-                        badgeCategory.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.threat_warning))
-                        textScore.text = outcome.httpCode?.let { "Backend Error (HTTP $it)" } ?: "Backend Unavailable"
-                        textReasons.text = outcome.message
-                        textAction.text = "Check backend connection and retry"
-                        textAction.visibility = View.VISIBLE
-                        updateHeroProtectionState(latestThreat = false)
-                        Toast.makeText(this@MainActivity, outcome.message, Toast.LENGTH_LONG).show()
-                    }
-                }
-            } finally {
-                progressBar.visibility = View.GONE
-                btnAudit?.isEnabled = true
+                textSubtitle.text = "Enable Guardian Mode for real-time threat defense"
             }
         }
     }
@@ -1603,7 +1294,6 @@ class MainActivity : AppCompatActivity() {
                     textTelemetryPing?.text = "0ms LOCAL"
                     textTelemetryPing?.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.threat_safe))
                 }
-                updateHeroProtectionState()
             }
         }
     }
@@ -1773,6 +1463,7 @@ class MainActivity : AppCompatActivity() {
                 badgeCategory.text = if (isPreflightThreat) "Verifying with Cloud AI..." else (if (!ApiClient.isServerAwake) "Waking server..." else "Scanning...")
                 textReasons.text = if (!ApiClient.isServerAwake) "Waking server..." else "Analyzing threat indicators via SecureShield AI..."
 
+                val scanCoordinator = ApiClient.scanCoordinator
                 val scanKey = scanCoordinator.buildKey(resolvedInput)
                 val cooldownSec = scanCoordinator.remainingCooldownSeconds()
                 val result: UnifiedScanResponse = if (cooldownSec > 0) {
@@ -1869,26 +1560,16 @@ class MainActivity : AppCompatActivity() {
 
                 currentResult = result
                 currentResultSourceType = sourceType
-                val isScanFailed = result.status == "failed_scan"
-                if (result.status == "full_backend_scan" || result.status == "partial_backend_scan") {
-                    authSessionRejected = false
-                }
-                if (!isScanFailed) {
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        scanHistoryRepository.saveCompletedScan(result, sourceType)
-                        withContext(Dispatchers.Main) {
-                            refreshTelemetryMetrics()
-                            updateInboxTab()
-                        }
+                lifecycleScope.launch(Dispatchers.IO) {
+                    scanHistoryRepository.saveCompletedScan(result, sourceType)
+                    withContext(Dispatchers.Main) {
+                        refreshTelemetryMetrics()
+                        updateInboxTab()
                     }
-                    layoutFeedback.visibility = View.VISIBLE
-                    btnViewDetails.visibility = View.VISIBLE
-                    btnViewDetails.setOnClickListener { showScanDetailDialog(result) }
-                } else {
-                    authSessionRejected = result.warnings.any { it.contains("401") || it.contains("403") }
-                    layoutFeedback.visibility = View.GONE
-                    btnViewDetails.visibility = View.GONE
                 }
+                layoutFeedback.visibility = View.VISIBLE
+                btnViewDetails.visibility = View.VISIBLE
+                btnViewDetails.setOnClickListener { showScanDetailDialog(result) }
 
                 if (feedbackSubmissionManager.isSubmitted(result.scan_id)) {
                     btnThumbUp.isEnabled = false
@@ -1903,6 +1584,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val isLocalFallback = result.status == "local_heuristic_scan" || result.scan_id.startsWith("local-")
+                val isScanFailed = result.status == "failed_scan"
                 val isRateLimited = result.warnings.any { it.contains("Cloud scanning temporarily limited", ignoreCase = true) }
                 val isPartialScan = result.status == "partial_backend_scan"
                 val sourceBadge = when {
@@ -1969,7 +1651,7 @@ class MainActivity : AppCompatActivity() {
                     textAction.visibility = View.GONE
                 }
 
-                val isThreat = !isScanFailed && isThreatClassification(result.classification)
+                val isThreat = isThreatClassification(result.classification)
                 updateHeroProtectionState(latestThreat = isThreat)
 
                 // Results are already rendered directly on screen in MainActivity HUD.

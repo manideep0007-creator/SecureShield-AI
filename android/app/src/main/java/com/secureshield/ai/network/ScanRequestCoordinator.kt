@@ -24,16 +24,19 @@ class ScanRequestCoordinator(
     private val consecutive429s = AtomicInteger(0)
 
     fun buildKey(input: ScanInput): String {
-        val raw = listOf(
+        val digest = MessageDigest.getInstance("SHA-256")
+        listOf(
             input.url.orEmpty().trim().lowercase(),
             input.text.orEmpty().trim(),
             input.sender_id.orEmpty().trim().lowercase(),
             input.file_name.orEmpty().trim(),
-            input.file_bytes.orEmpty().take(128),
-            input.image_bytes.orEmpty().take(128)
-        ).joinToString("|")
-        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
+            input.file_bytes.orEmpty(),
+            input.image_bytes.orEmpty()
+        ).forEach { part ->
+            digest.update(part.toByteArray(Charsets.UTF_8))
+            digest.update(0)
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     fun getCached(key: String): UnifiedScanResponse? {
