@@ -125,6 +125,7 @@ class GmailScanner(private val api: GmailMessageApi) {
                     nextHistoryId = historyResult.latestHistoryId ?: savedHistoryId
                 } else if (historyResult?.historyExpired == true) {
                     com.secureshield.ai.background.GmailSyncStateStore.setHistoryId(context, accountEmail, null)
+                    com.secureshield.ai.background.GmailSyncStateStore.clearPendingHistoryId(context, accountEmail)
                 }
             }
 
@@ -133,41 +134,57 @@ class GmailScanner(private val api: GmailMessageApi) {
                 candidateIds = api.listInboxMessageIds(maxResults.coerceIn(1, DEFAULT_MAX_MESSAGES)).orEmpty()
             }
 
-            val unseenIds = candidateIds
+            val pendingIds = com.secureshield.ai.background.GmailSyncStateStore
+                .getPendingMessageIds(context, accountEmail)
+
+            val unseenIds = (candidateIds + pendingIds)
                 .filterNotNull()
                 .filter(String::isNotBlank)
                 .distinct()
                 .filterNot { com.secureshield.ai.background.GmailSyncStateStore.isMessageProcessed(context, accountEmail, it) }
 
             if (unseenIds.isEmpty()) {
-                nextHistoryId?.let {
-                    com.secureshield.ai.background.GmailSyncStateStore.setHistoryId(context, accountEmail, it)
-                }
+                com.secureshield.ai.background.GmailSyncStateStore.updatePendingBatch(
+                    context = context,
+                    accountEmail = accountEmail,
+                    pendingMessageIds = emptyList(),
+                    pendingHistoryId = nextHistoryId
+                )
                 return@withContext GmailFetchResult.NoUnreadMessages
             }
 
             val emails = mutableListOf<GmailEmail>()
+            val nonRetryableIds = mutableListOf<String>()
             var skippedMessages = 0
             for (messageId in unseenIds) {
                 val msg = api.getMessage(messageId)
                 if (msg == null) {
                     skippedMessages++
+                    nonRetryableIds += messageId
                     continue
                 }
                 val labels = msg.labelIds.orEmpty()
                 if (labels.contains("SENT") && !labels.contains("INBOX")) {
+                    nonRetryableIds += messageId
                     continue
                 }
                 when (val extraction = GmailMessageExtractor.extract(msg)) {
                     is GmailMessageExtraction.Extracted -> emails += extraction.email
                     GmailMessageExtraction.Malformed,
-                    GmailMessageExtraction.MissingBody -> skippedMessages++
+                    GmailMessageExtraction.MissingBody -> {
+                        skippedMessages++
+                        nonRetryableIds += messageId
+                    }
                 }
             }
 
-            nextHistoryId?.let {
-                com.secureshield.ai.background.GmailSyncStateStore.setHistoryId(context, accountEmail, it)
-            }
+            com.secureshield.ai.background.GmailSyncStateStore.updatePendingBatch(
+                context = context,
+                accountEmail = accountEmail,
+                pendingMessageIds = emails.map { it.messageId },
+                removeMessageIds = nonRetryableIds,
+                pendingHistoryId = nextHistoryId
+            )
 
             when {
                 emails.isNotEmpty() -> GmailFetchResult.Messages(emails, skippedMessages)

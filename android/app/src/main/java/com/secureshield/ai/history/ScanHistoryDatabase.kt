@@ -130,7 +130,7 @@ class ScanHistoryDatabase(
             TABLE_HISTORY,
             null,
             selection,
-            args.toTypedArray().takeIf { selection != null },
+            args.toTypedArray(),
             null,
             null,
             "$COLUMN_TIMESTAMP DESC, $COLUMN_SCAN_ID DESC",

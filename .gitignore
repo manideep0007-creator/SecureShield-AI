@@ -20,7 +20,9 @@ htmlcov/
 # Android / Gradle
 .gradle/
 .idea/
+.vscode/
 **/.idea/
+**/.vscode/
 android/.gradle/
 android/.idea/
 android/build/
@@ -29,6 +31,11 @@ android/.kotlin/
 local.properties
 *.keystore
 *.jks
+android/app/google-services.json
+
+# Presentations & temp generated assets
+*.pptx
+docs/presentation/generated/
 
 
 # Databases and temporary files

@@ -1,26 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark">
+    android:background="@drawable/bg_login_cyber_root">
 
-    <!-- Dynamic Atmospheric Glow Orbs (Apple Music Liquid Glow) -->
-    <View
-        android:layout_width="320dp"
-        android:layout_height="320dp"
-        android:layout_gravity="top|center_horizontal"
-        android:layout_marginTop="-80dp"
-        android:background="@drawable/bg_glow_orb_cyan" />
-
-    <View
-        android:layout_width="260dp"
-        android:layout_height="260dp"
-        android:layout_gravity="bottom|end"
-        android:layout_marginBottom="-40dp"
-        android:layout_marginEnd="-40dp"
-        android:background="@drawable/bg_glow_orb_emerald" />
+    <!-- Subtle Hexagonal Cyber Grid Overlay -->
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:src="@drawable/bg_login_hex_grid"
+        android:importantForAccessibility="no" />
 
     <ScrollView
         android:layout_width="match_parent"
@@ -34,597 +25,636 @@
             android:orientation="vertical"
             android:gravity="center_horizontal"
             android:paddingHorizontal="20dp"
-            android:paddingTop="28dp"
-            android:paddingBottom="36dp">
+            android:paddingTop="32dp"
+            android:paddingBottom="28dp">
 
-            <!-- Central Liquid Glass Vault Container -->
-            <com.google.android.material.card.MaterialCardView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                app:cardCornerRadius="28dp"
-                app:cardBackgroundColor="@color/glass_surface"
-                app:strokeColor="@color/glass_stroke"
-                app:strokeWidth="1dp"
-                app:cardElevation="0dp">
+            <!-- Brand Header Above Card -->
+            <FrameLayout
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_marginBottom="12dp"
+                android:background="@drawable/bg_login_input">
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:gravity="center_horizontal"
-                    android:paddingHorizontal="20dp"
-                    android:paddingTop="24dp"
-                    android:paddingBottom="24dp">
+                <ImageView
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_secureshield_emblem"
+                    android:contentDescription="SecureShield AI Emblem" />
+            </FrameLayout>
 
-                    <!-- 3D Holographic Shield Emblem & Halo -->
-                    <FrameLayout
-                        android:layout_width="88dp"
-                        android:layout_height="88dp"
-                        android:layout_marginBottom="12dp">
-
-                        <View
-                            android:layout_width="88dp"
-                            android:layout_height="88dp"
-                            android:background="@drawable/bg_shield_glow_safe"
-                            android:alpha="0.5" />
-
-                        <View
-                            android:layout_width="80dp"
-                            android:layout_height="80dp"
-                            android:layout_gravity="center"
-                            android:background="@drawable/bg_radar_orbit" />
-
-                        <FrameLayout
-                            android:layout_width="60dp"
-                            android:layout_height="60dp"
-                            android:layout_gravity="center"
-                            android:background="@drawable/bg_glass_subcard">
-
-                            <ImageView
-                                android:layout_width="36dp"
-                                android:layout_height="36dp"
-                                android:layout_gravity="center"
-                                android:src="@drawable/img_secureshield_logo"
-                                android:contentDescription="SecureShield AI Emblem" />
-                        </FrameLayout>
-                    </FrameLayout>
-
-                    <!-- Identity Typography -->
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="SecureShield "
-                            android:textSize="22sp"
-                            android:textStyle="bold"
-                            android:textColor="@color/text_primary"
-                            android:letterSpacing="0.02" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="AI"
-                            android:textSize="24sp"
-                            android:textStyle="bold"
-                            android:textColor="@color/cyber_cyan"
-                            android:letterSpacing="0.04" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical"
-                        android:layout_marginTop="3dp"
-                        android:layout_marginBottom="20dp">
-
-                        <View
-                            android:layout_width="6dp"
-                            android:layout_height="6dp"
-                            android:background="@drawable/bg_badge_safe"
-                            android:layout_marginEnd="6dp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="ENTERPRISE THREAT INTELLIGENCE"
-                            android:textSize="10sp"
-                            android:textStyle="bold"
-                            android:textColor="@color/text_secondary"
-                            android:fontFamily="monospace"
-                            android:letterSpacing="0.1" />
-                    </LinearLayout>
-
-                    <!-- Liquid Glass Segmented Tab Switcher -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="44dp"
-                        android:orientation="horizontal"
-                        android:background="@drawable/bg_glass_telemetry_pill"
-                        android:padding="3dp"
-                        android:layout_marginBottom="18dp">
-
-                        <TextView
-                            android:id="@+id/tab_sign_in"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:gravity="center"
-                            android:text="SIGN IN"
-                            android:textSize="12sp"
-                            android:textStyle="bold"
-                            android:textColor="@color/cyber_cyan"
-                            android:background="@drawable/bg_auth_tab_selected"
-                            android:letterSpacing="0.06"
-                            android:clickable="true"
-                            android:focusable="true" />
-
-                        <TextView
-                            android:id="@+id/tab_sign_up"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:gravity="center"
-                            android:text="REGISTER"
-                            android:textSize="12sp"
-                            android:textStyle="bold"
-                            android:textColor="@color/text_secondary"
-                            android:background="@android:color/transparent"
-                            android:letterSpacing="0.06"
-                            android:clickable="true"
-                            android:focusable="true" />
-                    </LinearLayout>
-
-                    <!-- Status / Error Banner -->
-                    <LinearLayout
-                        android:id="@+id/layout_auth_status"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical"
-                        android:background="@drawable/bg_badge_threat"
-                        android:padding="12dp"
-                        android:layout_marginBottom="16dp"
-                        android:visibility="gone">
-
-                        <ImageView
-                            android:id="@+id/img_auth_status_icon"
-                            android:layout_width="18dp"
-                            android:layout_height="18dp"
-                            android:src="@drawable/ic_shield_alert"
-                            android:layout_marginEnd="10dp"
-                            app:tint="@color/threat_critical" />
-
-                        <TextView
-                            android:id="@+id/text_auth_status"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="User already exists. Please sign in or use Google."
-                            android:textSize="12sp"
-                            android:textColor="@color/text_primary" />
-                    </LinearLayout>
-
-                    <!-- Credentials Vault Input Stack -->
-                    <!-- Input 1: Full Name (Sign Up Only) -->
-                    <LinearLayout
-                        android:id="@+id/layout_name_container"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:layout_marginBottom="12dp"
-                        android:visibility="gone">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="FULL NAME"
-                            android:textSize="10.5sp"
-                            android:textStyle="bold"
-                            android:textColor="@color/text_secondary"
-                            android:letterSpacing="0.08"
-                            android:layout_marginBottom="6dp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="48dp"
-                            android:orientation="horizontal"
-                            android:gravity="center_vertical"
-                            android:background="@drawable/bg_glass_subcard"
-                            android:paddingHorizontal="14dp">
-
-                            <ImageView
-                                android:layout_width="18dp"
-                                android:layout_height="18dp"
-                                android:src="@drawable/ic_user_cyber"
-                                app:tint="@color/cyber_cyan"
-                                android:layout_marginEnd="10dp" />
-
-                            <EditText
-                                android:id="@+id/edit_full_name"
-                                android:layout_width="match_parent"
-                                android:layout_height="match_parent"
-                                android:background="@android:color/transparent"
-                                android:hint="Your Name (e.g. Alex Morgan)"
-                                android:textColorHint="@color/text_muted"
-                                android:textColor="@color/text_primary"
-                                android:textSize="13.5sp"
-                                android:singleLine="true"
-                                android:inputType="textPersonName" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <!-- Input 2: Email Address -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:layout_marginBottom="12dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="EMAIL ADDRESS"
-                            android:textSize="10.5sp"
-                            android:textStyle="bold"
-                            android:textColor="@color/text_secondary"
-                            android:letterSpacing="0.08"
-                            android:layout_marginBottom="6dp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="48dp"
-                            android:orientation="horizontal"
-                            android:gravity="center_vertical"
-                            android:background="@drawable/bg_glass_subcard"
-                            android:paddingHorizontal="14dp">
-
-                            <ImageView
-                                android:layout_width="18dp"
-                                android:layout_height="18dp"
-                                android:src="@drawable/ic_email_cyber"
-                                app:tint="@color/cyber_cyan"
-                                android:layout_marginEnd="10dp" />
-
-                            <EditText
-                                android:id="@+id/edit_email"
-                                android:layout_width="match_parent"
-                                android:layout_height="match_parent"
-                                android:background="@android:color/transparent"
-                                android:hint="you@example.com"
-                                android:textColorHint="@color/text_muted"
-                                android:textColor="@color/text_primary"
-                                android:textSize="13.5sp"
-                                android:singleLine="true"
-                                android:inputType="textEmailAddress" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <!-- Input 3: Password -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:layout_marginBottom="12dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="PASSWORD"
-                            android:textSize="10.5sp"
-                            android:textStyle="bold"
-                            android:textColor="@color/text_secondary"
-                            android:letterSpacing="0.08"
-                            android:layout_marginBottom="6dp" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="48dp"
-                            android:orientation="horizontal"
-                            android:gravity="center_vertical"
-                            android:background="@drawable/bg_glass_subcard"
-                            android:paddingHorizontal="14dp">
-
-                            <ImageView
-                                android:layout_width="18dp"
-                                android:layout_height="18dp"
-                                android:src="@drawable/ic_lock_cyber"
-                                app:tint="@color/cyber_cyan"
-                                android:layout_marginEnd="10dp" />
-
-                            <EditText
-                                android:id="@+id/edit_password"
-                                android:layout_width="0dp"
-                                android:layout_height="match_parent"
-                                android:layout_weight="1"
-                                android:background="@android:color/transparent"
-                                android:hint="At least 6 characters"
-                                android:textColorHint="@color/text_muted"
-                                android:textColor="@color/text_primary"
-                                android:textSize="13.5sp"
-                                android:singleLine="true"
-                                android:inputType="textPassword" />
-
-                            <ImageView
-                                android:id="@+id/btn_toggle_password"
-                                android:layout_width="26dp"
-                                android:layout_height="26dp"
-                                android:padding="4dp"
-                                android:src="@drawable/ic_chevron_right"
-                                android:contentDescription="Toggle Password"
-                                app:tint="@color/text_secondary" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <!-- Security Status Micro Row -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical"
-                        android:layout_marginBottom="16dp">
-
-                        <ImageView
-                            android:layout_width="14dp"
-                            android:layout_height="14dp"
-                            android:src="@drawable/ic_shield_protected"
-                            app:tint="@color/cyber_cyan"
-                            android:layout_marginEnd="6dp" />
-
-                        <TextView
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="Protected session storage"
-                            android:textSize="11.5sp"
-                            android:textColor="@color/text_secondary" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="Session storage protected"
-                            android:textSize="10.5sp"
-                            android:textColor="@color/threat_safe"
-                            android:fontFamily="monospace" />
-                    </LinearLayout>
-
-                    <!-- Auto-Provisioning Hint -->
-                    <TextView
-                        android:id="@+id/text_auto_create_hint"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="⚡ New here? Entering your credentials will automatically initialize your secure account."
-                        android:textSize="11sp"
-                        android:textColor="@color/cyber_cyan"
-                        android:layout_marginBottom="16dp" />
-
-                    <!-- Primary Action Button: Liquid Cyan Glow Pill -->
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btn_submit_auth"
-                        android:layout_width="match_parent"
-                        android:layout_height="52dp"
-                        android:text="SIGN IN"
-                        android:textSize="13sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/text_on_accent"
-                        android:letterSpacing="0.06"
-                        android:background="@drawable/bg_btn_primary_cyber"
-                        app:backgroundTint="@null" />
-
-                    <ProgressBar
-                        android:id="@+id/progress_auth"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:layout_gravity="center"
-                        android:indeterminateTint="@color/cyber_cyan"
-                        android:layout_marginTop="12dp"
-                        android:visibility="gone" />
-
-                    <!-- Divider: Secure Handshake -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical"
-                        android:layout_marginTop="20dp"
-                        android:layout_marginBottom="16dp">
-
-                        <View
-                            android:layout_width="0dp"
-                            android:layout_height="1dp"
-                            android:layout_weight="1"
-                            android:background="@color/bg_dark_card_stroke" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="OR CONTINUE WITH"
-                            android:textSize="9.5sp"
-                            android:textStyle="bold"
-                            android:textColor="@color/text_muted"
-                            android:fontFamily="monospace"
-                            android:letterSpacing="0.1"
-                            android:layout_marginHorizontal="12dp" />
-
-                        <View
-                            android:layout_width="0dp"
-                            android:layout_height="1dp"
-                            android:layout_weight="1"
-                            android:background="@color/bg_dark_card_stroke" />
-                    </LinearLayout>
-
-                    <!-- Biometric & OAuth Dock -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:layout_marginBottom="14dp">
-
-                        <!-- Google Sign In Button -->
-                        <com.google.android.material.card.MaterialCardView
-                            android:id="@+id/btn_google_sign_in"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:layout_marginEnd="6dp"
-                            app:cardCornerRadius="16dp"
-                            app:cardBackgroundColor="@color/glass_subcard"
-                            app:strokeColor="@color/bg_dark_card_stroke"
-                            app:strokeWidth="1dp"
-                            android:clickable="true"
-                            android:focusable="true">
-
-                            <LinearLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:orientation="vertical"
-                                android:gravity="center"
-                                android:padding="12dp">
-
-                                <ImageView
-                                    android:layout_width="22dp"
-                                    android:layout_height="22dp"
-                                    android:src="@drawable/ic_google_logo"
-                                    android:layout_marginBottom="4dp" />
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="Google Account"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold"
-                                    android:textColor="@color/text_primary" />
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="One-Tap Sign In"
-                                    android:textSize="9.5sp"
-                                    android:textColor="@color/text_muted" />
-                            </LinearLayout>
-                        </com.google.android.material.card.MaterialCardView>
-
-                        <!-- Biometrics Button -->
-                        <com.google.android.material.card.MaterialCardView
-                            android:id="@+id/btn_biometric_login"
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            app:cardCornerRadius="16dp"
-                            app:cardBackgroundColor="@color/glass_subcard"
-                            app:strokeColor="@color/bg_dark_card_stroke"
-                            app:strokeWidth="1dp"
-                            android:clickable="true"
-                            android:focusable="true">
-
-                            <LinearLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:orientation="vertical"
-                                android:gravity="center"
-                                android:padding="12dp">
-
-                                <ImageView
-                                    android:layout_width="22dp"
-                                    android:layout_height="22dp"
-                                    android:src="@drawable/ic_shield_protected"
-                                    app:tint="@color/cyber_cyan"
-                                    android:layout_marginBottom="4dp" />
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="Touch / Face ID"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold"
-                                    android:textColor="@color/text_primary" />
-
-                                <TextView
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="Biometric Unlock"
-                                    android:textSize="9.5sp"
-                                    android:textColor="@color/text_muted" />
-                            </LinearLayout>
-                        </com.google.android.material.card.MaterialCardView>
-                    </LinearLayout>
-
-                    <!-- Active Hardware Enclave Status Card -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical"
-                        android:background="@drawable/bg_glass_subcard"
-                        android:paddingHorizontal="12dp"
-                        android:paddingVertical="10dp">
-
-                        <ImageView
-                            android:layout_width="16dp"
-                            android:layout_height="16dp"
-                            android:src="@drawable/ic_shield_protected"
-                            app:tint="@color/threat_safe"
-                            android:layout_marginEnd="8dp" />
-
-                        <TextView
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:text="Secure account storage"
-                            android:textSize="11sp"
-                            android:fontFamily="monospace"
-                            android:textColor="@color/text_primary" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="ACCOUNT SECURITY"
-                            android:textSize="9.5sp"
-                            android:textColor="@color/text_muted"
-                            android:fontFamily="monospace" />
-                    </LinearLayout>
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <!-- Bottom Cryptographic Assurance Badge -->
-            <LinearLayout
+            <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:layout_marginTop="20dp">
-
-                <View
-                    android:layout_width="6dp"
-                    android:layout_height="6dp"
-                    android:background="@drawable/bg_badge_safe"
-                    android:layout_marginEnd="6dp" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="ENCRYPTED SESSION TOKEN STORAGE"
-                    android:textSize="10sp"
-                    android:textStyle="bold"
-                    android:textColor="@color/text_muted"
-                    android:fontFamily="monospace"
-                    android:letterSpacing="0.08" />
-            </LinearLayout>
+                android:text="SecureShield AI"
+                android:textSize="26sp"
+                android:textStyle="bold"
+                android:textColor="#FFFFFF"
+                android:letterSpacing="0.01" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="Your session token is encrypted with Android Keystore before local storage."
-                android:textSize="10.5sp"
-                android:textColor="@color/text_muted"
-                android:gravity="center" />
+                android:layout_marginBottom="22dp"
+                android:text="ENTERPRISE THREAT INTELLIGENCE"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:textColor="#00D8F6"
+                android:fontFamily="monospace"
+                android:letterSpacing="0.18" />
+
+            <!-- Central Dark Cyber Glass Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="@drawable/bg_login_card"
+                android:paddingHorizontal="20dp"
+                android:paddingTop="22dp"
+                android:paddingBottom="20dp">
+
+                <!-- Dynamic Title & Subtitle -->
+                <TextView
+                    android:id="@+id/text_auth_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Welcome Back"
+                    android:textSize="21sp"
+                    android:textStyle="bold"
+                    android:textColor="#FFFFFF" />
+
+                <TextView
+                    android:id="@+id/text_auth_subtitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:layout_marginBottom="16dp"
+                    android:text="Secure your digital world."
+                    android:textSize="13sp"
+                    android:textColor="#8B9BB0" />
+
+                <!-- Segmented Tab Switcher (Sign In | Register) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:orientation="horizontal"
+                    android:background="@drawable/bg_login_tab_track"
+                    android:padding="4dp"
+                    android:layout_marginBottom="16dp">
+
+                    <TextView
+                        android:id="@+id/tab_sign_in"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:text="Sign In"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="#00D8F6"
+                        android:background="@drawable/bg_login_tab_active"
+                        android:clickable="true"
+                        android:focusable="true" />
+
+                    <TextView
+                        android:id="@+id/tab_sign_up"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:text="Register"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="#8B9BB0"
+                        android:background="@android:color/transparent"
+                        android:clickable="true"
+                        android:focusable="true" />
+                </LinearLayout>
+
+                <!-- Status / Error Banner -->
+                <LinearLayout
+                    android:id="@+id/layout_auth_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="@drawable/bg_badge_threat"
+                    android:padding="12dp"
+                    android:layout_marginBottom="14dp"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:id="@+id/img_auth_status_icon"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:src="@drawable/ic_shield_alert"
+                        android:layout_marginEnd="10dp"
+                        app:tint="#F87171" />
+
+                    <TextView
+                        android:id="@+id/text_auth_status"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Authentication notice"
+                        android:textSize="12sp"
+                        android:textColor="#F87171" />
+                </LinearLayout>
+
+                <!-- Full Name (Register Only) -->
+                <LinearLayout
+                    android:id="@+id/layout_name_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_marginBottom="12dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Full Name"
+                        android:textSize="12sp"
+                        android:textColor="#C2CEDB"
+                        android:layout_marginBottom="6dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:background="@drawable/bg_login_input"
+                        android:paddingHorizontal="14dp">
+
+                        <ImageView
+                            android:layout_width="17dp"
+                            android:layout_height="17dp"
+                            android:src="@drawable/ic_user_cyber"
+                            app:tint="#00D8F6"
+                            android:layout_marginEnd="10dp" />
+
+                        <EditText
+                            android:id="@+id/edit_full_name"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:background="@android:color/transparent"
+                            android:hint="Your full name"
+                            android:textColorHint="#5A6B7F"
+                            android:textColor="#FFFFFF"
+                            android:textSize="13.5sp"
+                            android:singleLine="true"
+                            android:inputType="textPersonName" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Email Address -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_marginBottom="12dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Email Address"
+                        android:textSize="12sp"
+                        android:textColor="#C2CEDB"
+                        android:layout_marginBottom="6dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:background="@drawable/bg_login_input"
+                        android:paddingHorizontal="14dp">
+
+                        <ImageView
+                            android:layout_width="17dp"
+                            android:layout_height="17dp"
+                            android:src="@drawable/ic_email_cyber"
+                            app:tint="#00D8F6"
+                            android:layout_marginEnd="10dp" />
+
+                        <EditText
+                            android:id="@+id/edit_email"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:background="@android:color/transparent"
+                            android:hint="analyst@secureshield.ai"
+                            android:textColorHint="#5A6B7F"
+                            android:textColor="#FFFFFF"
+                            android:textSize="13.5sp"
+                            android:singleLine="true"
+                            android:inputType="textEmailAddress" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Password -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_marginBottom="10dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Password"
+                        android:textSize="12sp"
+                        android:textColor="#C2CEDB"
+                        android:layout_marginBottom="6dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:background="@drawable/bg_login_input"
+                        android:paddingHorizontal="14dp">
+
+                        <ImageView
+                            android:layout_width="17dp"
+                            android:layout_height="17dp"
+                            android:src="@drawable/ic_lock_cyber"
+                            app:tint="#00D8F6"
+                            android:layout_marginEnd="10dp" />
+
+                        <EditText
+                            android:id="@+id/edit_password"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@android:color/transparent"
+                            android:hint="Enter your password"
+                            android:textColorHint="#5A6B7F"
+                            android:textColor="#FFFFFF"
+                            android:textSize="13.5sp"
+                            android:singleLine="true"
+                            android:inputType="textPassword" />
+
+                        <ImageView
+                            android:id="@+id/btn_toggle_password"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:padding="4dp"
+                            android:src="@drawable/ic_eye_cyber"
+                            android:contentDescription="Toggle Password" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Password Strength Meter (Register Only) -->
+                <LinearLayout
+                    android:id="@+id/layout_register_strength"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_marginBottom="12dp"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="3dp"
+                        android:orientation="horizontal"
+                        android:layout_marginBottom="6dp">
+
+                        <View
+                            android:id="@+id/strength_bar_1"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="4dp"
+                            android:background="#1D2B3A" />
+
+                        <View
+                            android:id="@+id/strength_bar_2"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="4dp"
+                            android:background="#1D2B3A" />
+
+                        <View
+                            android:id="@+id/strength_bar_3"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:layout_marginEnd="4dp"
+                            android:background="#1D2B3A" />
+
+                        <View
+                            android:id="@+id/strength_bar_4"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="#1D2B3A" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Password strength"
+                            android:textSize="10.5sp"
+                            android:textColor="#8B9BB0" />
+
+                        <TextView
+                            android:id="@+id/text_password_strength_hint"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Enter 8+ chars"
+                            android:textSize="10.5sp"
+                            android:textColor="#8B9BB0" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Confirm Password (Register Only) -->
+                <LinearLayout
+                    android:id="@+id/layout_confirm_password_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_marginBottom="12dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Confirm Password"
+                        android:textSize="12sp"
+                        android:textColor="#C2CEDB"
+                        android:layout_marginBottom="6dp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="46dp"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:background="@drawable/bg_login_input"
+                        android:paddingHorizontal="14dp">
+
+                        <ImageView
+                            android:layout_width="17dp"
+                            android:layout_height="17dp"
+                            android:src="@drawable/ic_shield_protected"
+                            app:tint="#00D8F6"
+                            android:layout_marginEnd="10dp" />
+
+                        <EditText
+                            android:id="@+id/edit_confirm_password"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@android:color/transparent"
+                            android:hint="Re-enter your password"
+                            android:textColorHint="#5A6B7F"
+                            android:textColor="#FFFFFF"
+                            android:textSize="13.5sp"
+                            android:singleLine="true"
+                            android:inputType="textPassword" />
+
+                        <ImageView
+                            android:id="@+id/btn_toggle_confirm_password"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:padding="4dp"
+                            android:src="@drawable/ic_eye_cyber"
+                            android:contentDescription="Toggle Confirm Password" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Remember Me & Forgot Password (Sign In Only) -->
+                <LinearLayout
+                    android:id="@+id/layout_remember_forgot"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginBottom="16dp">
+
+                    <CheckBox
+                        android:id="@+id/checkbox_remember_me"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Remember Me"
+                        android:textSize="12sp"
+                        android:textColor="#9FB0C4"
+                        android:buttonTint="#00D8F6"
+                        android:checked="true" />
+
+                    <TextView
+                        android:id="@+id/text_forgot_password"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Forgot Password?"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:textColor="#00D8F6"
+                        android:paddingVertical="4dp" />
+                </LinearLayout>
+
+                <!-- Terms & Conditions (Register Only) -->
+                <LinearLayout
+                    android:id="@+id/layout_terms_container"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginBottom="16dp"
+                    android:visibility="gone">
+
+                    <CheckBox
+                        android:id="@+id/checkbox_terms"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:buttonTint="#00D8F6"
+                        android:checked="true" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="I agree to the Terms &amp; Conditions and Security Policy."
+                        android:textSize="11.5sp"
+                        android:textColor="#9FB0C4" />
+                </LinearLayout>
+
+                <!-- Primary Cyan CTA Button -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_submit_auth"
+                    android:layout_width="match_parent"
+                    android:layout_height="50dp"
+                    android:text="Sign In  →"
+                    android:textAllCaps="false"
+                    android:textSize="15sp"
+                    android:textStyle="bold"
+                    android:textColor="#04121C"
+                    android:background="@drawable/bg_login_btn_cyan"
+                    app:backgroundTint="@null" />
+
+                <ProgressBar
+                    android:id="@+id/progress_auth"
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:layout_gravity="center"
+                    android:indeterminateTint="#00D8F6"
+                    android:layout_marginTop="12dp"
+                    android:visibility="gone" />
+
+                <!-- OR Divider -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="18dp"
+                    android:layout_marginBottom="14dp">
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1"
+                        android:background="#1A2938" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="OR"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold"
+                        android:textColor="#6D7F94"
+                        android:letterSpacing="0.08"
+                        android:layout_marginHorizontal="12dp" />
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1"
+                        android:background="#1A2938" />
+                </LinearLayout>
+
+                <!-- Continue with Google (Full Width Dark Pill) -->
+                <LinearLayout
+                    android:id="@+id/btn_google_sign_in"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:orientation="horizontal"
+                    android:gravity="center"
+                    android:background="@drawable/bg_login_btn_secondary"
+                    android:layout_marginBottom="10dp"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:src="@drawable/ic_google_logo"
+                        android:layout_marginEnd="10dp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Continue with Google"
+                        android:textSize="13.5sp"
+                        android:textStyle="bold"
+                        android:textColor="#FFFFFF" />
+                </LinearLayout>
+
+                <!-- Biometric Sign-In (Full Width Dark Pill, Sign In Only) -->
+                <LinearLayout
+                    android:id="@+id/btn_biometric_login"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:orientation="horizontal"
+                    android:gravity="center"
+                    android:background="@drawable/bg_login_btn_secondary"
+                    android:layout_marginBottom="14dp"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:src="@drawable/ic_fingerprint_cyber"
+                        android:layout_marginEnd="10dp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Biometric Sign-In"
+                        android:textSize="13.5sp"
+                        android:textStyle="bold"
+                        android:textColor="#FFFFFF" />
+                </LinearLayout>
+
+                <!-- Sign In Footer: Your session is protected -->
+                <LinearLayout
+                    android:id="@+id/layout_session_protected_row"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="2dp">
+
+                    <ImageView
+                        android:layout_width="14dp"
+                        android:layout_height="14dp"
+                        android:src="@drawable/ic_shield_protected"
+                        app:tint="#34D399"
+                        android:layout_marginEnd="6dp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Your session is protected"
+                        android:textSize="11.5sp"
+                        android:textColor="#8B9BB0" />
+                </LinearLayout>
+
+                <!-- Register Footer: Already have an account? Sign In -->
+                <TextView
+                    android:id="@+id/text_auto_create_hint"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="6dp"
+                    android:text="Already have an account? Sign In"
+                    android:textSize="12sp"
+                    android:textColor="#00D8F6"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- Bottom Assurance Outside Card -->
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginTop="18dp">
+
+                <ImageView
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:src="@drawable/ic_shield_protected"
+                    app:tint="#6D7F94"
+                    android:layout_marginEnd="6dp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Protected by SecureShield AI"
+                    android:textSize="11.5sp"
+                    android:textColor="#8B9BB0" />
+            </LinearLayout>
         </LinearLayout>
     </ScrollView>
 </FrameLayout>

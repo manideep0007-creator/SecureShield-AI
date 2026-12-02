@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+
+    <!-- Outer Metallic Shield Body -->
+    <path
+        android:pathData="M48,6 L82,20 L82,45 C82,66.5 67.5,83.5 48,90 C28.5,83.5 14,66.5 14,45 L14,20 Z"
+        android:strokeWidth="2.4"
+        android:strokeColor="#20E6D2">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="16"
+                android:startY="10"
+                android:endX="80"
+                android:endY="86"
+                android:type="linear">
+                <item android:offset="0" android:color="#1B2E42" />
+                <item android:offset="0.55" android:color="#0E141E" />
+                <item android:offset="1" android:color="#070B12" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Inner Metallic Bevel -->
+    <path
+        android:pathData="M48,13 L75,24.5 L75,45 C75,62.5 63.5,76.5 48,82.5 C32.5,76.5 21,62.5 21,45 L21,24.5 Z"
+        android:fillColor="#05070B"
+        android:strokeWidth="1.2"
+        android:strokeColor="#1E3A4C" />
+
+    <!-- Subtle Left-Half Metallic Highlight -->
+    <path
+        android:pathData="M48,13 L21,24.5 L21,45 C21,62.5 32.5,76.5 48,82.5 Z"
+        android:fillColor="#0A1420" />
+
+    <!-- Cyan Energy-Core Outer Halo -->
+    <path
+        android:pathData="M48,26 L64,45 L48,67 L32,45 Z"
+        android:fillColor="#2620E6D2" />
+
+    <!-- Cyan Energy-Core Crystal -->
+    <path
+        android:pathData="M48,30 L60,45 L48,62 L36,45 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="36"
+                android:startY="30"
+                android:endX="60"
+                android:endY="62"
+                android:type="linear">
+                <item android:offset="0" android:color="#B4FFF2" />
+                <item android:offset="0.45" android:color="#20E6D2" />
+                <item android:offset="1" android:color="#00B8FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Inner Core Precision Facet -->
+    <path
+        android:pathData="M48,36 L54,45 L48,55 L42,45 Z"
+        android:fillColor="#05070B" />
+
+    <!-- Central Bright Energy Spark -->
+    <path
+        android:pathData="M48,40.5 L51.5,45 L48,49.5 L44.5,45 Z"
+        android:fillColor="#B4FFF2" />
+</vector>

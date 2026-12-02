@@ -431,4 +431,107 @@ class AppUpdateTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun checkForUpdates_handlesNetworkUnavailableAndInvalidMetadata() = runBlocking {
+        val networkErr = AppUpdateCoordinator(
+            apiProvider = {
+                fakeApi { throw IOException("No route to host") }
+            },
+            currentVersionCodeProvider = { 8 },
+            currentVersionNameProvider = { "1.0.8" }
+        ).checkForUpdates(null)
+        assertEquals(UpdateAvailabilityStatus.ERROR, networkErr.status)
+        assertTrue(networkErr.errorMessage!!.contains("Network unavailable"))
+
+        val invalidArtifactErr = AppUpdateCoordinator(
+            apiProvider = {
+                fakeApi {
+                    Response.success(
+                        JsonParser.parseString(
+                            """
+                            {
+                              "release_available": true,
+                              "latest_version_code": 9,
+                              "latest_version_name": "1.0.9",
+                              "apk_download_url": "http://insecure.example.com/app.apk",
+                              "apk_sha256": "short"
+                            }
+                            """.trimIndent()
+                        ).asJsonObject
+                    )
+                }
+            },
+            currentVersionCodeProvider = { 8 },
+            currentVersionNameProvider = { "1.0.8" }
+        ).checkForUpdates(null)
+        assertEquals(UpdateAvailabilityStatus.ERROR, invalidArtifactErr.status)
+        assertTrue(invalidArtifactErr.errorMessage!!.contains("Invalid update metadata"))
+
+        val missingFieldsErr = AppUpdateCoordinator(
+            apiProvider = {
+                fakeApi {
+                    Response.success(
+                        JsonParser.parseString("""{"release_available": true}""").asJsonObject
+                    )
+                }
+            },
+            currentVersionCodeProvider = { 8 },
+            currentVersionNameProvider = { "1.0.8" }
+        ).checkForUpdates(null)
+        assertEquals(UpdateAvailabilityStatus.ERROR, missingFieldsErr.status)
+        assertTrue(missingFieldsErr.errorMessage!!.contains("Invalid update metadata"))
+    }
+
+    @Test
+    fun fileProviderIntentAndInstalledVersion_areConfiguredProperly() {
+        val (code, name) = AppUpdateCoordinator.getInstalledVersion(context)
+        assertEquals(com.secureshield.ai.BuildConfig.VERSION_CODE, code)
+        assertEquals(com.secureshield.ai.BuildConfig.VERSION_NAME, name)
+        assertEquals(8, code)
+        assertEquals("1.0.8", name)
+
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val apkFile = File(updatesDir, "secureshield-update.apk").apply { writeText("apk") }
+        try {
+            val intent = DirectApkUpdater.buildPackageInstallerIntent(context, apkFile)
+            assertEquals(android.content.Intent.ACTION_VIEW, intent.action)
+            assertEquals("application/vnd.android.package-archive", intent.type)
+            assertEquals("${context.packageName}.fileprovider", intent.data?.authority)
+            assertTrue((intent.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+        } finally {
+            apkFile.delete()
+        }
+    }
+
+    @Test
+    fun mainActivity_wiresCheckUpdateButton_andDisplaysDynamicVersion() {
+        val auth = AuthResponse(
+            status = "authenticated",
+            message = "OK",
+            token = "ss_token_ui_test",
+            user = UserResponse(
+                user_id = "usr_ui_01",
+                email = "ui@secureshield.ai",
+                full_name = "UI User",
+                provider = "google",
+                db_file = "secureshield_user_usr_ui_01.db",
+                created_at = "2026-01-01T00:00:00Z",
+                last_login_at = "2026-01-01T00:00:00Z"
+            )
+        )
+        assertTrue(UserSessionManager.saveSession(context, auth))
+
+        val activity = org.robolectric.Robolectric.buildActivity(com.secureshield.ai.MainActivity::class.java)
+            .setup()
+            .get()
+        try {
+            val currentVersionView = activity.findViewById<android.widget.TextView>(com.secureshield.ai.R.id.text_current_app_version)
+            val checkUpdateButton = activity.findViewById<android.view.View>(com.secureshield.ai.R.id.btn_app_update)
+            assertEquals("Current: v1.0.8 (8)", currentVersionView.text.toString())
+            assertTrue(checkUpdateButton.hasOnClickListeners())
+        } finally {
+            activity.finish()
+        }
+    }
 }

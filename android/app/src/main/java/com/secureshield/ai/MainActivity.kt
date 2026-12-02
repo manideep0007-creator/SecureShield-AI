@@ -66,14 +66,23 @@ import com.secureshield.ai.share.SharedIntentPayload
 import com.secureshield.ai.share.SharedIntentRouter
 import com.secureshield.ai.share.SharedScanKind
 import com.secureshield.ai.ui.MainActivityDialogs
+import com.secureshield.ai.update.ApkVerificationResult
+import com.secureshield.ai.update.AppUpdateCoordinator
+import com.secureshield.ai.update.DirectApkUpdater
+import com.secureshield.ai.update.PlayInAppUpdateHelper
+import com.secureshield.ai.update.UpdateAvailabilityStatus
+import com.secureshield.ai.update.UpdateChannel
+import com.secureshield.ai.update.UpdateCheckResult
 import com.google.gson.JsonParseException
 import com.google.gson.stream.MalformedJsonException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.text.DateFormat
@@ -98,19 +107,27 @@ class MainActivity : AppCompatActivity() {
     private lateinit var textUniversalGuardStatus: TextView
     private lateinit var btnAccessibilitySettings: View
     private lateinit var btnViewDetails: View
-
-    private var switchNetworkProtection: SwitchCompat? = null
-    private var textNetworkProtectionStatus: TextView? = null
-    private var textNetworkProtectionMetrics: TextView? = null
-    private var textNetworkBackendStatus: TextView? = null
-    private var textNetworkConflictNotice: TextView? = null
     
     private var currentResult: UnifiedScanResponse? = null
     private var currentResultSourceType = "unknown"
     private var currentGmailEmail: GmailEmail? = null
     private var gmailScanInProgress = false
     private var gmailSessionInvalid = false
+    private var notificationPermissionPrompted = false
     private var lastRateLimitToastMs = 0L
+    private var appUpdateCheckInProgress = false
+    private var appUpdateDownloadJob: Job? = null
+    private var activeUpdateProgressDialog: AlertDialog? = null
+    private var loadHistoryJob: Job? = null
+    private var pendingVerifiedApk: File? = null
+    private var pendingUpdateVersionName: String? = null
+    private val appUpdateCoordinator by lazy {
+        AppUpdateCoordinator(
+            apiProvider = { ApiClient.api },
+            currentVersionCodeProvider = { AppUpdateCoordinator.getInstalledVersion(applicationContext).first },
+            currentVersionNameProvider = { AppUpdateCoordinator.getInstalledVersion(applicationContext).second }
+        )
+    }
     private val feedbackSubmissionManager by lazy {
         FeedbackSubmissionManager { request -> ApiClient.api.sendFeedback(request) }
     }
@@ -119,22 +136,6 @@ class MainActivity : AppCompatActivity() {
         ScanHistoryRepository(applicationContext, userDbName)
     }
     private val scanHistoryRepository by scanHistoryRepositoryDelegate
-
-    private val vpnPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            if (result.resultCode == RESULT_OK) {
-                com.secureshield.ai.vpn.NetworkProtectionManager.startVpnService(this)
-                Toast.makeText(this, "Network DNS Shield started.", Toast.LENGTH_SHORT).show()
-            } else {
-                com.secureshield.ai.vpn.NetworkProtectionManager.setUserEnabled(this, false)
-                Toast.makeText(
-                    this,
-                    "VPN permission declined. Network DNS Shield remains off.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-            updateNetworkProtectionUi()
-        }
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -152,6 +153,40 @@ class MainActivity : AppCompatActivity() {
             processSelectedFile(uri)
         }
     }
+
+    private val installPermissionLauncher: androidx.activity.result.ActivityResultLauncher<Intent> =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            val apk = pendingVerifiedApk
+            val versionName = pendingUpdateVersionName ?: "update"
+            if (apk != null && apk.exists()) {
+                if (DirectApkUpdater.canRequestPackageInstalls(this)) {
+                    pendingVerifiedApk = null
+                    pendingUpdateVersionName = null
+                    findViewById<TextView>(R.id.text_app_update_status)?.text =
+                        "Opening Android installer for v$versionName..."
+                    startActivity(DirectApkUpdater.buildPackageInstallerIntent(this, apk))
+                } else {
+                    findViewById<TextView>(R.id.text_app_update_status)?.text =
+                        "Install permission not granted."
+                    AlertDialog.Builder(this)
+                        .setTitle("Install Permission Required")
+                        .setMessage("Install permission was not granted. Enable 'Allow from this source' in Settings to install SecureShield AI v$versionName.")
+                        .setPositiveButton("Open Settings") { _, _ ->
+                            installPermissionLauncher.launch(DirectApkUpdater.buildInstallPermissionIntent(this))
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+        }
+
+    private val playUpdateLauncher =
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            if (result.resultCode != RESULT_OK) {
+                findViewById<TextView>(R.id.text_app_update_status)?.text =
+                    "Play Store update was cancelled or did not complete."
+            }
+        }
 
     private val googleSignInLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         var account: GoogleSignInAccount? = null
@@ -182,8 +217,9 @@ class MainActivity : AppCompatActivity() {
         // Session check: If user is not authenticated, redirect to LoginActivity
         if (!com.secureshield.ai.auth.UserSessionManager.isLoggedIn(this)) {
             val loginIntent = Intent(this, LoginActivity::class.java)
-            loginIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             startActivity(loginIntent)
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
             finish()
             return
         }
@@ -243,42 +279,7 @@ class MainActivity : AppCompatActivity() {
         textUniversalGuardStatus = findViewById(R.id.text_universal_guard_status)
         btnAccessibilitySettings = findViewById(R.id.btn_accessibility_settings)
 
-        switchNetworkProtection = findViewById(R.id.switch_network_protection)
-        textNetworkProtectionStatus = findViewById(R.id.text_network_protection_status)
-        textNetworkProtectionMetrics = findViewById(R.id.text_network_protection_metrics)
-        textNetworkBackendStatus = findViewById(R.id.text_network_backend_status)
-        textNetworkConflictNotice = findViewById(R.id.text_network_conflict_notice)
-
         updateUniversalGuardUi()
-        updateNetworkProtectionUi()
-
-        switchNetworkProtection?.setOnClickListener {
-            val wantEnable = switchNetworkProtection?.isChecked == true
-            if (!wantEnable) {
-                com.secureshield.ai.vpn.NetworkProtectionManager.stopVpnService(this)
-                updateNetworkProtectionUi()
-                Toast.makeText(this, "Network DNS Shield stopped.", Toast.LENGTH_SHORT).show()
-            } else {
-                if (com.secureshield.ai.vpn.NetworkProtectionManager.isAnotherVpnActive(this)) {
-                    switchNetworkProtection?.isChecked = false
-                    updateNetworkProtectionUi()
-                    AlertDialog.Builder(this)
-                        .setTitle("Another VPN Is Active")
-                        .setMessage("Android allows only one active VPN at a time. Disconnect your current VPN before enabling SecureShield Network DNS Shield.")
-                        .setPositiveButton("OK", null)
-                        .show()
-                    return@setOnClickListener
-                }
-                val prepareIntent = com.secureshield.ai.vpn.NetworkProtectionManager.prepareVpn(this)
-                if (prepareIntent != null) {
-                    switchNetworkProtection?.isChecked = false
-                    vpnPermissionLauncher.launch(prepareIntent)
-                } else {
-                    com.secureshield.ai.vpn.NetworkProtectionManager.startVpnService(this)
-                    updateNetworkProtectionUi()
-                }
-            }
-        }
 
         btnAccessibilitySettings.setOnClickListener {
             promptAndOpenAccessibilitySettings()
@@ -348,64 +349,110 @@ class MainActivity : AppCompatActivity() {
         setupSettingsTab()
         startAnimations()
         refreshSystemTelemetry()
-        setupSplashScreenTransition()
+        setupSplashScreenTransition(savedInstanceState)
 
         handleIntent(intent)
     }
 
-    private fun setupSplashScreenTransition() {
+    private fun setupSplashScreenTransition(savedInstanceState: Bundle?) {
         val splashOverlay = findViewById<View>(R.id.layout_splash_overlay) ?: return
         val splashLogo = findViewById<ImageView>(R.id.splash_logo_image)
         val splashGlowRing = findViewById<View>(R.id.splash_glow_ring)
+        val splashBrandLockup = findViewById<View>(R.id.splash_brand_lockup)
+        val splashSubtitle = findViewById<View>(R.id.splash_app_subtitle)
         val splashStatusText = findViewById<TextView>(R.id.splash_status_text)
         val mainDashboard = findViewById<View>(R.id.layout_main_dashboard)
+
+        val animatorsEnabled = android.animation.ValueAnimator.areAnimatorsEnabled() &&
+            android.provider.Settings.Global.getFloat(
+                contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) > 0f
+
+        if (!LaunchIntroPolicy.shouldPlay(
+                hasSavedInstanceState = savedInstanceState != null,
+                alreadyPlayedInProcess = hasPlayedLaunchIntro,
+                animatorsEnabled = animatorsEnabled
+            )
+        ) {
+            splashOverlay.visibility = View.GONE
+            mainDashboard?.alpha = 1.0f
+            mainDashboard?.scaleX = 1.0f
+            mainDashboard?.scaleY = 1.0f
+            return
+        }
+        hasPlayedLaunchIntro = true
 
         splashOverlay.visibility = View.VISIBLE
         splashOverlay.alpha = 1.0f
         mainDashboard?.alpha = 0.0f
-        mainDashboard?.scaleX = 0.96f
-        mainDashboard?.scaleY = 0.96f
+        mainDashboard?.scaleX = 0.97f
+        mainDashboard?.scaleY = 0.97f
 
         splashLogo?.apply {
-            scaleX = 0.82f
-            scaleY = 0.82f
+            scaleX = 0.78f
+            scaleY = 0.78f
             alpha = 0.0f
             animate()
                 .scaleX(1.0f)
                 .scaleY(1.0f)
                 .alpha(1.0f)
-                .setDuration(600)
+                .setDuration(550L)
                 .setInterpolator(DecelerateInterpolator())
                 .start()
         }
 
-        splashGlowRing?.let { ring ->
-            val pulseX = ObjectAnimator.ofFloat(ring, View.SCALE_X, 0.95f, 1.18f, 0.95f)
-            val pulseY = ObjectAnimator.ofFloat(ring, View.SCALE_Y, 0.95f, 1.18f, 0.95f)
-            val pulseAlpha = ObjectAnimator.ofFloat(ring, View.ALPHA, 0.35f, 0.8f, 0.35f)
-            pulseX.repeatCount = ObjectAnimator.INFINITE
-            pulseY.repeatCount = ObjectAnimator.INFINITE
-            pulseAlpha.repeatCount = ObjectAnimator.INFINITE
-            pulseX.duration = 1600
-            pulseY.duration = 1600
-            pulseAlpha.duration = 1600
+        splashBrandLockup?.apply {
+            alpha = 0.0f
+            translationY = 12f
+            animate()
+                .alpha(1.0f)
+                .translationY(0f)
+                .setStartDelay(180L)
+                .setDuration(420L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
+
+        splashSubtitle?.apply {
+            alpha = 0.0f
+            animate()
+                .alpha(1.0f)
+                .setStartDelay(280L)
+                .setDuration(380L)
+                .start()
+        }
+
+        val ringAnimator = splashGlowRing?.let { ring ->
+            val pulseX = ObjectAnimator.ofFloat(ring, View.SCALE_X, 0.92f, 1.16f, 0.96f)
+            val pulseY = ObjectAnimator.ofFloat(ring, View.SCALE_Y, 0.92f, 1.16f, 0.96f)
+            val pulseAlpha = ObjectAnimator.ofFloat(ring, View.ALPHA, 0.25f, 0.85f, 0.35f)
+            pulseX.duration = 1150L
+            pulseY.duration = 1150L
+            pulseAlpha.duration = 1150L
             AnimatorSet().apply {
                 playTogether(pulseX, pulseY, pulseAlpha)
                 start()
             }
         }
 
+        // Total intro ~1.6s (1200ms intro + 400ms transition)
         splashOverlay.postDelayed({
-            if (isFinishing || isDestroyed) return@postDelayed
-            splashStatusText?.text = "AEGIS DEFENSE ARMED"
+            if (isFinishing || isDestroyed) {
+                ringAnimator?.cancel()
+                return@postDelayed
+            }
+            splashStatusText?.text = "PROTECTION ACTIVE"
 
             splashOverlay.animate()
                 .alpha(0.0f)
-                .scaleX(1.06f)
-                .scaleY(1.06f)
-                .setDuration(450)
+                .scaleX(1.04f)
+                .scaleY(1.04f)
+                .setDuration(400L)
                 .setInterpolator(AccelerateDecelerateInterpolator())
                 .withEndAction {
+                    ringAnimator?.cancel()
                     splashOverlay.visibility = View.GONE
                 }
                 .start()
@@ -414,10 +461,10 @@ class MainActivity : AppCompatActivity() {
                 ?.alpha(1.0f)
                 ?.scaleX(1.0f)
                 ?.scaleY(1.0f)
-                ?.setDuration(450)
+                ?.setDuration(400L)
                 ?.setInterpolator(DecelerateInterpolator())
                 ?.start()
-        }, 1100)
+        }, 1200L)
     }
 
     private fun setupBottomNavigation() {
@@ -489,10 +536,12 @@ class MainActivity : AppCompatActivity() {
     private fun loadHistoryTab() {
         val container = findViewById<LinearLayout>(R.id.container_history_items) ?: return
         val emptyCard = findViewById<View>(R.id.card_history_empty)
-        container.removeAllViews()
 
-        lifecycleScope.launch {
+        loadHistoryJob?.cancel()
+        loadHistoryJob = lifecycleScope.launch {
             val records = scanHistoryRepository.getPage(limit = 30, offset = 0)
+            if (isFinishing || isDestroyed) return@launch
+            container.removeAllViews()
             if (records.isEmpty()) {
                 emptyCard?.visibility = View.VISIBLE
                 container.visibility = View.GONE
@@ -737,7 +786,7 @@ class MainActivity : AppCompatActivity() {
             val cleanCard = findViewById<View>(R.id.card_inbox_clean_status)
             val badgeView = findViewById<TextView>(R.id.text_inbox_detection_badge)
 
-            if (threatRecords.isEmpty()) {
+            if (emailRecords.isEmpty()) {
                 cleanCard?.visibility = View.VISIBLE
                 streamContainer?.visibility = View.GONE
                 badgeView?.text = "ALL CLEAR"
@@ -747,7 +796,7 @@ class MainActivity : AppCompatActivity() {
                 cleanCard?.visibility = View.GONE
                 streamContainer?.visibility = View.VISIBLE
                 streamContainer?.removeAllViews()
-                threatRecords.take(5).forEach { record ->
+                emailRecords.take(10).forEach { record ->
                     streamContainer?.addView(createHistoryRow(record))
                 }
                 if (threatCount > 0) {
@@ -755,7 +804,7 @@ class MainActivity : AppCompatActivity() {
                     badgeView?.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.threat_critical))
                     badgeView?.setBackgroundResource(R.drawable.bg_badge_threat)
                 } else {
-                    badgeView?.text = "ALL CLEAR"
+                    badgeView?.text = "$auditedCount SAFE"
                     badgeView?.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.threat_safe))
                     badgeView?.setBackgroundResource(R.drawable.bg_status_pill_online)
                 }
@@ -772,6 +821,9 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.row_setting_server)?.setOnClickListener {
             showServerConfigDialog()
+        }
+        findViewById<View>(R.id.btn_app_update)?.setOnClickListener {
+            checkForAppUpdates()
         }
         findViewById<View>(R.id.btn_auth_sign_out)?.setOnClickListener {
             AlertDialog.Builder(this)
@@ -808,6 +860,259 @@ class MainActivity : AppCompatActivity() {
         userNameText?.text = com.secureshield.ai.auth.UserSessionManager.getUserFullName(this)
         userEmailText?.text = com.secureshield.ai.auth.UserSessionManager.getUserEmail(this)
         userDbText?.text = "Vault Database: ${com.secureshield.ai.auth.UserSessionManager.getUserDatabaseName(this)}"
+
+        val (installedCode, installedName) = AppUpdateCoordinator.getInstalledVersion(this)
+        findViewById<TextView>(R.id.text_current_app_version)?.text =
+            "Current: v$installedName ($installedCode)"
+    }
+
+    private fun checkForAppUpdates() {
+        if (appUpdateCheckInProgress || appUpdateDownloadJob?.isActive == true) return
+        appUpdateCheckInProgress = true
+
+        val btnCheckUpdate = findViewById<View>(R.id.btn_app_update)
+        val availableText = findViewById<TextView>(R.id.text_available_app_version)
+        val statusText = findViewById<TextView>(R.id.text_app_update_status)
+
+        btnCheckUpdate?.isEnabled = false
+        availableText?.text = "Available: Checking..."
+        statusText?.text = "Checking for SecureShield AI updates..."
+
+        lifecycleScope.launch {
+            try {
+                val result = appUpdateCoordinator.checkForUpdates(this@MainActivity)
+                if (isFinishing || isDestroyed) return@launch
+
+                when (result.status) {
+                    UpdateAvailabilityStatus.UP_TO_DATE -> {
+                        availableText?.text = "Available: Up to date (v${result.currentVersionName})"
+                        statusText?.text = "You are running the latest version (v${result.currentVersionName}). Updates preserve your login, scan history, and settings."
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("No Update Available")
+                            .setMessage("SecureShield AI v${result.currentVersionName} (${result.currentVersionCode}) is already up to date.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                    UpdateAvailabilityStatus.UPDATE_AVAILABLE -> {
+                        availableText?.text = "Available: v${result.availableVersionName} (${result.availableVersionCode})"
+                        statusText?.text = "Update v${result.availableVersionName} is available."
+                        showUpdateConfirmationDialog(result)
+                    }
+                    UpdateAvailabilityStatus.ERROR -> {
+                        val errMsg = result.errorMessage ?: "Could not check for updates."
+                        availableText?.text = "Available: Check failed"
+                        statusText?.text = errMsg
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Update Check Failed")
+                            .setMessage(errMsg)
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                }
+            } finally {
+                appUpdateCheckInProgress = false
+                if (!isFinishing && !isDestroyed) {
+                    btnCheckUpdate?.isEnabled = true
+                }
+            }
+        }
+    }
+
+    private fun showUpdateConfirmationDialog(result: UpdateCheckResult) {
+        val notes = result.releaseNotes.takeIf { it.isNotBlank() }
+            ?: "Security, stability, and protection improvements."
+        val message = buildString {
+            appendLine("Installed: v${result.currentVersionName} (${result.currentVersionCode})")
+            appendLine("Available: v${result.availableVersionName} (${result.availableVersionCode})")
+            appendLine()
+            appendLine("Release Notes:")
+            appendLine(notes)
+            appendLine()
+            append("Your login session, scan history, and settings will be preserved.")
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Update Available")
+            .setMessage(message)
+            .setPositiveButton("Download & Install") { _, _ ->
+                if (result.channel == UpdateChannel.GOOGLE_PLAY) {
+                    startPlayStoreUpdate()
+                } else {
+                    startVerifiedApkDownload(result)
+                }
+            }
+            .setNegativeButton("Later", null)
+            .show()
+    }
+
+    private fun startPlayStoreUpdate() {
+        val statusText = findViewById<TextView>(R.id.text_app_update_status)
+        statusText?.text = "Starting Google Play update..."
+        lifecycleScope.launch {
+            val playResult = PlayInAppUpdateHelper.queryPlayUpdate(this@MainActivity)
+            val manager = playResult?.first
+            val info = playResult?.second
+            val started = if (manager != null && info != null && PlayInAppUpdateHelper.isUpdateAvailable(info)) {
+                PlayInAppUpdateHelper.startUpdateFlow(manager, info, playUpdateLauncher)
+            } else {
+                false
+            }
+            if (!started && !isFinishing && !isDestroyed) {
+                statusText?.text = "Could not start Google Play update."
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Update Unavailable")
+                    .setMessage("Google Play could not start the in-app update right now. Please try again later.")
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun startVerifiedApkDownload(result: UpdateCheckResult) {
+        val downloadUrl = result.downloadUrl
+        val expectedSha256 = result.expectedSha256
+        val statusText = findViewById<TextView>(R.id.text_app_update_status)
+
+        if (downloadUrl.isNullOrBlank() || expectedSha256.isNullOrBlank()) {
+            val errMsg = "Invalid update metadata received from server."
+            statusText?.text = errMsg
+            AlertDialog.Builder(this)
+                .setTitle("Update Error")
+                .setMessage(errMsg)
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+
+        val density = resources.displayMetrics.density
+        val pad = (20 * density).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (12 * density).toInt(), pad, (8 * density).toInt())
+        }
+        val progressMessage = TextView(this).apply {
+            text = "Downloading v${result.availableVersionName}..."
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+        }
+        val downloadProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            max = 100
+            progress = 0
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (12 * density).toInt()
+            }
+        }
+        container.addView(progressMessage)
+        container.addView(downloadProgressBar)
+
+        val progressDialog = AlertDialog.Builder(this)
+            .setTitle("Downloading Update")
+            .setView(container)
+            .setCancelable(false)
+            .setNegativeButton("Cancel") { _, _ ->
+                appUpdateDownloadJob?.cancel()
+            }
+            .create()
+        activeUpdateProgressDialog = progressDialog
+        progressDialog.show()
+
+        statusText?.text = "Downloading update v${result.availableVersionName}..."
+        appUpdateDownloadJob = lifecycleScope.launch {
+            try {
+                val (apkFile, verification) = DirectApkUpdater.downloadAndVerifyApk(
+                    context = applicationContext,
+                    downloadUrl = downloadUrl,
+                    expectedSha256 = expectedSha256,
+                    onProgress = { bytesRead, totalBytes ->
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed && progressDialog.isShowing) {
+                                val readMb = String.format(java.util.Locale.US, "%.1f", bytesRead / (1024.0 * 1024.0))
+                                if (totalBytes > 0) {
+                                    val pct = ((bytesRead * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                    val totalMb = String.format(java.util.Locale.US, "%.1f", totalBytes / (1024.0 * 1024.0))
+                                    downloadProgressBar.isIndeterminate = false
+                                    downloadProgressBar.progress = pct
+                                    progressMessage.text = if (pct >= 100) {
+                                        "Verifying APK integrity and signature..."
+                                    } else {
+                                        "Downloading v${result.availableVersionName}... $pct% ($readMb / $totalMb MB)"
+                                    }
+                                } else {
+                                    downloadProgressBar.isIndeterminate = true
+                                    progressMessage.text = "Downloading v${result.availableVersionName}... $readMb MB"
+                                }
+                            }
+                        }
+                    }
+                )
+
+                if (isFinishing || isDestroyed) return@launch
+
+                if (apkFile != null && verification is ApkVerificationResult.Valid) {
+                    pendingVerifiedApk = apkFile
+                    pendingUpdateVersionName = result.availableVersionName
+                    launchPackageInstallerOrRequestPermission(apkFile, result.availableVersionName)
+                } else {
+                    pendingVerifiedApk = null
+                    pendingUpdateVersionName = null
+                    val reason = (verification as? ApkVerificationResult.Invalid)?.reason
+                        ?: "Update verification failed."
+                    statusText?.text = reason
+                    val builder = AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Update Failed")
+                        .setMessage(reason)
+                        .setNegativeButton("Close", null)
+                    if (reason.contains("Download", ignoreCase = true)) {
+                        builder.setPositiveButton("Retry") { _, _ ->
+                            startVerifiedApkDownload(result)
+                        }
+                    }
+                    builder.show()
+                }
+            } catch (_: CancellationException) {
+                pendingVerifiedApk = null
+                pendingUpdateVersionName = null
+                if (!isFinishing && !isDestroyed) {
+                    statusText?.text = "Update download cancelled."
+                }
+            } finally {
+                if (progressDialog.isShowing) {
+                    progressDialog.dismiss()
+                }
+                if (activeUpdateProgressDialog === progressDialog) {
+                    activeUpdateProgressDialog = null
+                }
+            }
+        }
+    }
+
+    private fun launchPackageInstallerOrRequestPermission(verifiedApk: File, versionName: String) {
+        val statusText = findViewById<TextView>(R.id.text_app_update_status)
+        if (!DirectApkUpdater.canRequestPackageInstalls(this)) {
+            statusText?.text = "Install permission required to apply update."
+            AlertDialog.Builder(this)
+                .setTitle("Install Permission Required")
+                .setMessage(
+                    "To install SecureShield AI v$versionName in-place while preserving your login, scan history, and settings, allow app installs from this source in Settings."
+                )
+                .setPositiveButton("Open Settings") { _, _ ->
+                    installPermissionLauncher.launch(DirectApkUpdater.buildInstallPermissionIntent(this))
+                }
+                .setNegativeButton("Cancel") { _, _ ->
+                    statusText?.text = "Install permission not granted."
+                }
+                .show()
+            return
+        }
+
+        pendingVerifiedApk = null
+        pendingUpdateVersionName = null
+        statusText?.text = "Opening Android installer for v$versionName..."
+        startActivity(DirectApkUpdater.buildPackageInstallerIntent(this, verifiedApk))
     }
 
     private fun startAnimations() {
@@ -926,10 +1231,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ensureNotificationPermission() {
+        if (notificationPermissionPrompted) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
+            notificationPermissionPrompted = true
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -1023,42 +1330,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         updateHeroProtectionState()
-    }
-
-    private fun updateNetworkProtectionUi() {
-        val snap = com.secureshield.ai.vpn.NetworkProtectionManager.snapshot(this)
-        switchNetworkProtection?.isChecked = snap.vpnRunning
-        textNetworkProtectionStatus?.text = if (snap.vpnRunning) {
-            "Active • ${snap.statusLabel}"
-        } else {
-            snap.statusLabel
-        }
-        val statusColor = if (snap.vpnRunning) R.color.threat_safe else R.color.text_muted
-        textNetworkProtectionStatus?.setTextColor(ContextCompat.getColor(this, statusColor))
-
-        val lastDnsStr = if (snap.lastDnsInspectionMillis > 0L) {
-            DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(snap.lastDnsInspectionMillis))
-        } else {
-            "Never"
-        }
-        textNetworkProtectionMetrics?.text =
-            "Domains: ${snap.domainsChecked} • Blocked: ${snap.threatsBlocked} • Last DNS: $lastDnsStr"
-        textNetworkBackendStatus?.text =
-            "Cloud Sync: ${snap.backendStatus} • Feed: ${snap.feedFreshness}"
-
-        if (snap.otherVpnActive) {
-            textNetworkConflictNotice?.text =
-                "Another VPN is currently active. Android allows only one VPN connection at a time."
-            textNetworkConflictNotice?.visibility = View.VISIBLE
-        } else if (snap.userEnabled && !snap.vpnRunning &&
-            com.secureshield.ai.vpn.NetworkProtectionManager.prepareVpn(this) != null
-        ) {
-            textNetworkConflictNotice?.text =
-                "VPN permission is required to monitor DNS queries."
-            textNetworkConflictNotice?.visibility = View.VISIBLE
-        } else {
-            textNetworkConflictNotice?.visibility = View.GONE
-        }
     }
 
     private fun promptAndOpenAccessibilitySettings() {
@@ -1262,7 +1533,6 @@ class MainActivity : AppCompatActivity() {
 
     private val telemetryReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
-            updateNetworkProtectionUi()
             refreshTelemetryMetrics()
             updateInboxTab()
             loadHistoryTab()
@@ -1273,15 +1543,12 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         ensureNotificationPermission()
         updateUniversalGuardUi()
-        updateNetworkProtectionUi()
         updateHeroProtectionState()
         refreshSystemTelemetry()
         refreshTelemetryMetrics()
         updateInboxTab()
         try {
-            val filter = android.content.IntentFilter("com.secureshield.ai.ACTION_TELEMETRY_UPDATED").apply {
-                addAction(com.secureshield.ai.vpn.NetworkProtectionManager.ACTION_VPN_STATE_CHANGED)
-            }
+            val filter = android.content.IntentFilter("com.secureshield.ai.ACTION_TELEMETRY_UPDATED")
             androidx.core.content.ContextCompat.registerReceiver(
                 this,
                 telemetryReceiver,
@@ -1616,14 +1883,14 @@ class MainActivity : AppCompatActivity() {
                         if (currentCooldown > 0) {
                             textAction.text = "Retry available in $currentCooldown seconds"
                         } else {
-                            executeScan(resolvedInput, notifyTitle, categorySuffix, sourceType, onScanCompleted)
+                            executeScan(resolvedInput, notifyTitle, categorySuffix, sourceType, onScanCompleted, gmailEmail)
                         }
                     }
                 } else if (isLocalFallback) {
                     textAction.text = "Offline protection remains active (tap to retry cloud scan)"
                     textAction.visibility = View.VISIBLE
                     textAction.setOnClickListener {
-                        executeScan(resolvedInput, notifyTitle, categorySuffix, sourceType, onScanCompleted)
+                        executeScan(resolvedInput, notifyTitle, categorySuffix, sourceType, onScanCompleted, gmailEmail)
                     }
                 } else if (result.risk_assessment.recommended_action.isNotBlank()) {
                     textAction.text = result.risk_assessment.recommended_action
@@ -1709,9 +1976,27 @@ class MainActivity : AppCompatActivity() {
         String.format(java.util.Locale.US, "%.1f", score)
 
     override fun onDestroy() {
+        appUpdateDownloadJob?.cancel()
+        if (activeUpdateProgressDialog?.isShowing == true) {
+            activeUpdateProgressDialog?.dismiss()
+        }
+        activeUpdateProgressDialog = null
         if (scanHistoryRepositoryDelegate.isInitialized()) {
             scanHistoryRepository.close()
         }
         super.onDestroy()
     }
+
+    companion object {
+        @Volatile
+        internal var hasPlayedLaunchIntro = false
+    }
+}
+
+internal object LaunchIntroPolicy {
+    fun shouldPlay(
+        hasSavedInstanceState: Boolean,
+        alreadyPlayedInProcess: Boolean,
+        animatorsEnabled: Boolean
+    ): Boolean = !hasSavedInstanceState && !alreadyPlayedInProcess && animatorsEnabled
 }

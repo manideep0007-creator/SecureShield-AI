@@ -50,8 +50,8 @@ object BackgroundScanner {
                 val isIncompleteOrFailed = result == null ||
                     result.status == "failed_scan" ||
                     result.status == "local_heuristic_scan"
-                if (!isIncompleteOrFailed && result != null) {
-                    deps.saveHistory(result, "gmail")
+                if (!isIncompleteOrFailed) {
+                    deps.saveHistory(result!!, "gmail")
                     deps.notifyScanResult(result, email.subject?.ifBlank { email.messageId } ?: email.messageId)
                     deps.markProcessed(email.messageId)
                 }

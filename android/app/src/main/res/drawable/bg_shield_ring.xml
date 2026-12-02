@@ -4,12 +4,12 @@
     <gradient
         android:type="radial"
         android:gradientRadius="75dp"
-        android:startColor="#4400E5FF"
-        android:centerColor="#1800E5FF"
+        android:startColor="#4D20E6D2"
+        android:centerColor="#1A20E6D2"
         android:endColor="#00000000" />
     <stroke
         android:width="1.5dp"
-        android:color="#3313735B" />
+        android:color="#6620E6D2" />
     <size
         android:width="150dp"
         android:height="150dp" />

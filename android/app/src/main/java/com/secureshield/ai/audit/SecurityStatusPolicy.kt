@@ -72,7 +72,6 @@ object SecurityStatusPolicy {
 
         val activeLayers = buildList {
             if (input.guardianActive) add("Screen Guardian")
-            if (input.vpnActive) add("Network DNS Shield")
         }
 
         if (!input.backendReachable) {
@@ -87,7 +86,7 @@ object SecurityStatusPolicy {
         if (input.guardianSetupRequired && activeLayers.isEmpty()) {
             return SecurityStatusDisplay(
                 title = "PROTECTION DEGRADED",
-                subtitle = "Grant Accessibility or enable Network DNS Shield",
+                subtitle = "Grant Accessibility permission to enable Screen Guardian",
                 tone = ShieldVisualTone.WARNING
             )
         }
@@ -102,7 +101,7 @@ object SecurityStatusPolicy {
 
         return SecurityStatusDisplay(
             title = "PROTECTION DEGRADED",
-            subtitle = "Cloud AI online • Enable Guardian or Network DNS Shield",
+            subtitle = "Cloud AI online • Enable Screen Guardian",
             tone = ShieldVisualTone.NEUTRAL
         )
     }

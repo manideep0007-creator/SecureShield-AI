@@ -16,6 +16,8 @@ object GmailSyncStateStore {
     private const val KEY_CONNECTED_EMAIL = "connected_email"
     private const val KEY_FCM_TOKEN = "fcm_token"
     private const val KEY_PREFIX_HISTORY = "history_id_"
+    private const val KEY_PREFIX_PENDING_HISTORY = "pending_history_id_"
+    private const val KEY_PREFIX_PENDING_IDS = "pending_ids_"
     private const val KEY_PREFIX_PROCESSED = "processed_ids_"
     private const val KEY_PREFIX_DISCONNECTED = "disconnected_"
     private const val KEY_PREFIX_WATCH_EXP = "watch_exp_"
@@ -63,6 +65,8 @@ object GmailSyncStateStore {
             val serverId = getServerAccountId(context, target)
             editor.putBoolean("$KEY_PREFIX_DISCONNECTED$key", true)
             editor.remove("$KEY_PREFIX_HISTORY$key")
+            editor.remove("$KEY_PREFIX_PENDING_HISTORY$key")
+            editor.remove("$KEY_PREFIX_PENDING_IDS$key")
             editor.remove("$KEY_PREFIX_PROCESSED$key")
             editor.remove("$KEY_PREFIX_WATCH_EXP$key")
             editor.remove("$KEY_PREFIX_WATCH_RENEWED$key")
@@ -176,6 +180,80 @@ object GmailSyncStateStore {
     }
 
     @Synchronized
+    fun getPendingMessageIds(context: Context, accountEmail: String): List<String> {
+        val encoded = prefs(context).getString("$KEY_PREFIX_PENDING_IDS${accountKey(accountEmail)}", null)
+            ?: return emptyList()
+        return try {
+            val array = JSONArray(encoded)
+            List(array.length()) { array.getString(it) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    @Synchronized
+    fun updatePendingBatch(
+        context: Context,
+        accountEmail: String,
+        pendingMessageIds: List<String>,
+        removeMessageIds: List<String> = emptyList(),
+        pendingHistoryId: BigInteger? = null
+    ) {
+        val key = accountKey(accountEmail)
+        val removeSet = removeMessageIds.filter(String::isNotBlank).toSet()
+        val updated = getPendingMessageIds(context, accountEmail)
+            .filterNot { it in removeSet || isMessageProcessed(context, accountEmail, it) }
+            .toMutableList()
+        for (id in pendingMessageIds) {
+            if (id.isNotBlank() && id !in removeSet && !updated.contains(id) && !isMessageProcessed(context, accountEmail, id)) {
+                updated.add(id)
+            }
+        }
+        while (updated.size > MAX_TRACKED_IDS_PER_ACCOUNT) {
+            updated.removeAt(0)
+        }
+
+        val editor = prefs(context).edit()
+        if (updated.isEmpty()) {
+            editor.remove("$KEY_PREFIX_PENDING_IDS$key")
+        } else {
+            editor.putString("$KEY_PREFIX_PENDING_IDS$key", JSONArray(updated).toString())
+        }
+
+        val effectivePendingHistory = maxBigInteger(getPendingHistoryId(context, accountEmail), pendingHistoryId)
+        if (updated.isEmpty()) {
+            val currentHistory = getHistoryId(context, accountEmail)
+            val nextCommitted = maxBigInteger(currentHistory, effectivePendingHistory)
+            if (nextCommitted != null) {
+                editor.putString("$KEY_PREFIX_HISTORY$key", nextCommitted.toString())
+            }
+            editor.remove("$KEY_PREFIX_PENDING_HISTORY$key")
+        } else if (effectivePendingHistory != null) {
+            editor.putString("$KEY_PREFIX_PENDING_HISTORY$key", effectivePendingHistory.toString())
+        }
+        editor.apply()
+    }
+
+    @Synchronized
+    fun clearPendingHistoryId(context: Context, accountEmail: String) {
+        prefs(context).edit()
+            .remove("$KEY_PREFIX_PENDING_HISTORY${accountKey(accountEmail)}")
+            .apply()
+    }
+
+    private fun getPendingHistoryId(context: Context, accountEmail: String): BigInteger? {
+        val raw = prefs(context).getString("$KEY_PREFIX_PENDING_HISTORY${accountKey(accountEmail)}", null)
+            ?: return null
+        return runCatching { BigInteger(raw) }.getOrNull()
+    }
+
+    private fun maxBigInteger(a: BigInteger?, b: BigInteger?): BigInteger? = when {
+        a == null -> b
+        b == null -> a
+        else -> if (a >= b) a else b
+    }
+
+    @Synchronized
     fun isMessageProcessed(context: Context, accountEmail: String, messageId: String): Boolean {
         if (messageId.isBlank()) return true
         return getProcessedIds(context, accountEmail).contains(messageId) ||
@@ -185,16 +263,36 @@ object GmailSyncStateStore {
     @Synchronized
     fun markMessageProcessed(context: Context, accountEmail: String, messageId: String) {
         if (messageId.isBlank()) return
-        val prefKey = "$KEY_PREFIX_PROCESSED${accountKey(accountEmail)}"
+        val key = accountKey(accountEmail)
+        val prefKey = "$KEY_PREFIX_PROCESSED$key"
         val ids = getProcessedIds(context, accountEmail).toMutableList()
+        val editor = prefs(context).edit()
         if (!ids.contains(messageId)) {
             ids.add(messageId)
             while (ids.size > MAX_TRACKED_IDS_PER_ACCOUNT) {
                 ids.removeAt(0)
             }
-            prefs(context).edit().putString(prefKey, JSONArray(ids).toString()).apply()
+            editor.putString(prefKey, JSONArray(ids).toString())
         }
         ProcessedMessageStore.markProcessed(context, messageId)
+
+        val remainingPending = getPendingMessageIds(context, accountEmail)
+            .filterNot { it == messageId || ids.contains(it) || ProcessedMessageStore.isProcessed(context, it) }
+        if (remainingPending.isEmpty()) {
+            editor.remove("$KEY_PREFIX_PENDING_IDS$key")
+            val pendingHistory = getPendingHistoryId(context, accountEmail)
+            if (pendingHistory != null) {
+                val currentHistory = getHistoryId(context, accountEmail)
+                val nextCommitted = maxBigInteger(currentHistory, pendingHistory)
+                if (nextCommitted != null) {
+                    editor.putString("$KEY_PREFIX_HISTORY$key", nextCommitted.toString())
+                }
+                editor.remove("$KEY_PREFIX_PENDING_HISTORY$key")
+            }
+        } else {
+            editor.putString("$KEY_PREFIX_PENDING_IDS$key", JSONArray(remainingPending).toString())
+        }
+        editor.apply()
     }
 
     private fun getProcessedIds(context: Context, accountEmail: String): List<String> {

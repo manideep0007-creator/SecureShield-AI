@@ -8,8 +8,11 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -79,6 +82,7 @@ object DirectApkUpdater {
                             val buffer = ByteArray(8192)
                             var total = 0L
                             while (true) {
+                                currentCoroutineContext().ensureActive()
                                 val read = input.read(buffer)
                                 if (read < 0) break
                                 total += read
@@ -94,6 +98,9 @@ object DirectApkUpdater {
                 }
                 lastError = null
                 break
+            } catch (e: CancellationException) {
+                targetFile.delete()
+                throw e
             } catch (e: IOException) {
                 targetFile.delete()
                 lastError = e

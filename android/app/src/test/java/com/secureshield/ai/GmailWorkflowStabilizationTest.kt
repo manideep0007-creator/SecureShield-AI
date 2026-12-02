@@ -166,8 +166,10 @@ class GmailWorkflowStabilizationTest {
         val second = scanner.fetchNewInboxMessages(context, accountEmail) as GmailFetchResult.Messages
         assertTrue(fakeApi.historyCalled)
         assertEquals(listOf("new-2"), second.emails.map { it.messageId })
-        assertEquals(BigInteger.valueOf(125L), GmailSyncStateStore.getHistoryId(context, accountEmail))
+        // Cursor must remain at 100L until "new-2" is marked processed
+        assertEquals(BigInteger.valueOf(100L), GmailSyncStateStore.getHistoryId(context, accountEmail))
         GmailSyncStateStore.markMessageProcessed(context, accountEmail, "new-2")
+        assertEquals(BigInteger.valueOf(125L), GmailSyncStateStore.getHistoryId(context, accountEmail))
 
         // 3. Duplicate message IDs are not returned again
         val third = scanner.fetchNewInboxMessages(context, accountEmail)
@@ -329,5 +331,159 @@ class GmailWorkflowStabilizationTest {
         assertFalse("Pub/Sub push must not be reported as configured without GCP setup", GmailPushConfig.isPubSubPushConfigured())
         assertTrue(GmailPushConfig.syncModeLabel().contains("Gmail Push: Not configured"))
         assertTrue(GmailPushConfig.requiredGoogleCloudSetup().any { it.contains("Pub/Sub") })
+    }
+
+    @Test
+    fun failedOrInterruptedScan_retriesEmailOnNextSync_savesOnce_andDoesNotDuplicate() = runTest {
+        val accountEmail = "retry-user@gmail.com"
+        GmailSyncStateStore.setConnectedAccount(context, accountEmail)
+        GmailSyncStateStore.setHistoryId(context, accountEmail, BigInteger.valueOf(100L))
+
+        val phishMsg = buildMessage("phish-105am", subject = "Urgent password reset")
+        val fakeApi = object : GmailMessageApi {
+            override fun listUnreadMessageIds(maxResults: Int) = emptyList<String>()
+            override fun listInboxMessageIds(maxResults: Int) = listOf("phish-105am")
+            override fun getProfileHistoryId() = BigInteger.valueOf(125L)
+            override fun listHistoryAddedInboxMessageIds(startHistoryId: BigInteger): GmailHistorySyncResult {
+                return if (startHistoryId == BigInteger.valueOf(100L)) {
+                    GmailHistorySyncResult(
+                        addedMessageIds = listOf("phish-105am"),
+                        latestHistoryId = BigInteger.valueOf(125L)
+                    )
+                } else {
+                    GmailHistorySyncResult(
+                        addedMessageIds = emptyList(),
+                        latestHistoryId = startHistoryId
+                    )
+                }
+            }
+            override fun getMessage(messageId: String): Message? =
+                if (messageId == "phish-105am") phishMsg else null
+        }
+
+        val scanner = GmailScanner(fakeApi)
+        val savedScans = mutableListOf<UnifiedScanResponse>()
+        var shouldFailScan = true
+
+        fun buildDeps() = object : BackgroundDependencies {
+            override val isEnabled = true
+            override val accountActive = true
+            override fun updateLastCheck() {}
+            override suspend fun fetchUnreadMessages() = scanner.fetchNewInboxMessages(context, accountEmail)
+            override fun isProcessed(messageId: String) = GmailSyncStateStore.isMessageProcessed(context, accountEmail, messageId)
+            override fun markProcessed(messageId: String) = GmailSyncStateStore.markMessageProcessed(context, accountEmail, messageId)
+            override suspend fun scan(input: ScanInput): UnifiedScanResponse {
+                if (shouldFailScan) {
+                    return buildScanResponse(classification = "Safe", score = 0f, status = "local_heuristic_scan")
+                }
+                return buildScanResponse(classification = "Phishing", score = 92f, status = "full_backend_scan")
+            }
+            override suspend fun saveHistory(result: UnifiedScanResponse, source: String) {
+                savedScans += result
+                repo.saveCompletedScan(result, source)
+            }
+            override fun notifyThreat(classification: String, score: Float, action: String, scanId: String) {}
+        }
+
+        // 1. First sync fetches phish-105am, but scan falls back to offline/fails
+        assertTrue(BackgroundScanner.execute(buildDeps()))
+        assertEquals("Failed/offline scan must not save history", 0, savedScans.size)
+        assertFalse("Failed/offline scan must not mark message processed", GmailSyncStateStore.isMessageProcessed(context, accountEmail, "phish-105am"))
+        assertEquals(listOf("phish-105am"), GmailSyncStateStore.getPendingMessageIds(context, accountEmail))
+        assertEquals("History cursor must not advance while scan is incomplete", BigInteger.valueOf(100L), GmailSyncStateStore.getHistoryId(context, accountEmail))
+
+        // 2. Next sync retries the same email and succeeds
+        shouldFailScan = false
+        assertTrue(BackgroundScanner.execute(buildDeps()))
+        assertEquals("Successful retry must save scan exactly once", 1, savedScans.size)
+        assertEquals("Phishing", savedScans.single().classification)
+        assertTrue(GmailSyncStateStore.isMessageProcessed(context, accountEmail, "phish-105am"))
+        assertTrue(GmailSyncStateStore.getPendingMessageIds(context, accountEmail).isEmpty())
+        assertEquals(BigInteger.valueOf(125L), GmailSyncStateStore.getHistoryId(context, accountEmail))
+
+        // 3. Subsequent sync must not duplicate the result
+        assertEquals(GmailFetchResult.NoUnreadMessages, scanner.fetchNewInboxMessages(context, accountEmail))
+        assertEquals(1, savedScans.size)
+        assertEquals(1, repo.getStats().totalScans)
+    }
+
+    @Test
+    fun partialBatchFailure_retriesOnlyFailedMessage_andDefersHistoryCursorUntilAllSucceed() = runTest {
+        val accountEmail = "batch-user@gmail.com"
+        GmailSyncStateStore.setConnectedAccount(context, accountEmail)
+        GmailSyncStateStore.setHistoryId(context, accountEmail, BigInteger.valueOf(100L))
+
+        val messages = mapOf(
+            "msg-a" to buildMessage("msg-a", subject = "Clean A"),
+            "msg-b" to buildMessage("msg-b", subject = "Phish B"),
+            "msg-c" to buildMessage("msg-c", subject = "Clean C")
+        )
+        val fakeApi = object : GmailMessageApi {
+            override fun listUnreadMessageIds(maxResults: Int) = emptyList<String>()
+            override fun listInboxMessageIds(maxResults: Int) = messages.keys.toList()
+            override fun getProfileHistoryId() = BigInteger.valueOf(200L)
+            override fun listHistoryAddedInboxMessageIds(startHistoryId: BigInteger): GmailHistorySyncResult {
+                return if (startHistoryId == BigInteger.valueOf(100L)) {
+                    GmailHistorySyncResult(
+                        addedMessageIds = listOf("msg-a", "msg-b", "msg-c"),
+                        latestHistoryId = BigInteger.valueOf(200L)
+                    )
+                } else {
+                    GmailHistorySyncResult(addedMessageIds = emptyList(), latestHistoryId = startHistoryId)
+                }
+            }
+            override fun getMessage(messageId: String): Message? = messages[messageId]
+        }
+
+        val scanner = GmailScanner(fakeApi)
+        val scannedSubjects = mutableListOf<String>()
+        var failMsgB = true
+
+        fun buildDeps() = object : BackgroundDependencies {
+            override val isEnabled = true
+            override val accountActive = true
+            override fun updateLastCheck() {}
+            override suspend fun fetchUnreadMessages() = scanner.fetchNewInboxMessages(context, accountEmail)
+            override fun isProcessed(messageId: String) = GmailSyncStateStore.isMessageProcessed(context, accountEmail, messageId)
+            override fun markProcessed(messageId: String) = GmailSyncStateStore.markMessageProcessed(context, accountEmail, messageId)
+            override suspend fun scan(input: ScanInput): UnifiedScanResponse? {
+                val text = input.text.orEmpty()
+                if (failMsgB && text.contains("Phish B")) {
+                    throw IOException("Simulated transient scan interruption")
+                }
+                scannedSubjects += text
+                return buildScanResponse(
+                    classification = if (text.contains("Phish B")) "Phishing" else "Safe",
+                    score = if (text.contains("Phish B")) 90f else 5f,
+                    status = "full_backend_scan"
+                )
+            }
+            override suspend fun saveHistory(result: UnifiedScanResponse, source: String) {
+                repo.saveCompletedScan(result, source)
+            }
+            override fun notifyThreat(classification: String, score: Float, action: String, scanId: String) {}
+        }
+
+        // 1. Batch sync: msg-a and msg-c succeed; msg-b fails
+        assertTrue(BackgroundScanner.execute(buildDeps()))
+        assertEquals(2, scannedSubjects.size)
+        assertTrue(GmailSyncStateStore.isMessageProcessed(context, accountEmail, "msg-a"))
+        assertFalse(GmailSyncStateStore.isMessageProcessed(context, accountEmail, "msg-b"))
+        assertTrue(GmailSyncStateStore.isMessageProcessed(context, accountEmail, "msg-c"))
+        assertEquals(listOf("msg-b"), GmailSyncStateStore.getPendingMessageIds(context, accountEmail))
+        assertEquals(BigInteger.valueOf(100L), GmailSyncStateStore.getHistoryId(context, accountEmail))
+
+        // 2. Retry sync: only msg-b is scanned, history cursor advances to 200L
+        failMsgB = false
+        assertTrue(BackgroundScanner.execute(buildDeps()))
+        assertEquals(3, scannedSubjects.size)
+        assertTrue(GmailSyncStateStore.isMessageProcessed(context, accountEmail, "msg-b"))
+        assertTrue(GmailSyncStateStore.getPendingMessageIds(context, accountEmail).isEmpty())
+        assertEquals(BigInteger.valueOf(200L), GmailSyncStateStore.getHistoryId(context, accountEmail))
+        assertEquals(3, repo.getStats().totalScans)
+
+        // 3. Subsequent sync: no duplicates
+        assertEquals(GmailFetchResult.NoUnreadMessages, scanner.fetchNewInboxMessages(context, accountEmail))
+        assertEquals(3, repo.getStats().totalScans)
     }
 }

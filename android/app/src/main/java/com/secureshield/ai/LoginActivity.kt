@@ -4,10 +4,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.util.Patterns
 import android.view.View
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -44,8 +48,11 @@ class LoginActivity : AppCompatActivity() {
 
     private var isSignUpMode = false
     private var isPasswordVisible = false
+    private var isConfirmPasswordVisible = false
     private var isGoogleSignInInFlight = false
 
+    private lateinit var textAuthTitle: TextView
+    private lateinit var textAuthSubtitle: TextView
     private lateinit var tabSignIn: TextView
     private lateinit var tabSignUp: TextView
     private lateinit var layoutNameContainer: LinearLayout
@@ -58,6 +65,18 @@ class LoginActivity : AppCompatActivity() {
     private lateinit var editEmail: EditText
     private lateinit var editPassword: EditText
     private lateinit var btnTogglePassword: ImageView
+    private lateinit var layoutRegisterStrength: LinearLayout
+    private lateinit var strengthBars: List<View>
+    private lateinit var textPasswordStrengthHint: TextView
+    private lateinit var layoutConfirmPasswordContainer: LinearLayout
+    private lateinit var editConfirmPassword: EditText
+    private lateinit var btnToggleConfirmPassword: ImageView
+    private lateinit var layoutRememberForgot: LinearLayout
+    private lateinit var checkboxRememberMe: CheckBox
+    private lateinit var textForgotPassword: TextView
+    private lateinit var layoutTermsContainer: LinearLayout
+    private lateinit var checkboxTerms: CheckBox
+    private lateinit var layoutSessionProtectedRow: View
     private lateinit var btnSubmitAuth: MaterialButton
     private lateinit var progressAuth: ProgressBar
     private lateinit var btnGoogleSignIn: View
@@ -113,6 +132,8 @@ class LoginActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_login)
 
+        textAuthTitle = findViewById(R.id.text_auth_title)
+        textAuthSubtitle = findViewById(R.id.text_auth_subtitle)
         tabSignIn = findViewById(R.id.tab_sign_in)
         tabSignUp = findViewById(R.id.tab_sign_up)
         layoutNameContainer = findViewById(R.id.layout_name_container)
@@ -125,6 +146,23 @@ class LoginActivity : AppCompatActivity() {
         editEmail = findViewById(R.id.edit_email)
         editPassword = findViewById(R.id.edit_password)
         btnTogglePassword = findViewById(R.id.btn_toggle_password)
+        layoutRegisterStrength = findViewById(R.id.layout_register_strength)
+        strengthBars = listOf(
+            findViewById(R.id.strength_bar_1),
+            findViewById(R.id.strength_bar_2),
+            findViewById(R.id.strength_bar_3),
+            findViewById(R.id.strength_bar_4)
+        )
+        textPasswordStrengthHint = findViewById(R.id.text_password_strength_hint)
+        layoutConfirmPasswordContainer = findViewById(R.id.layout_confirm_password_container)
+        editConfirmPassword = findViewById(R.id.edit_confirm_password)
+        btnToggleConfirmPassword = findViewById(R.id.btn_toggle_confirm_password)
+        layoutRememberForgot = findViewById(R.id.layout_remember_forgot)
+        checkboxRememberMe = findViewById(R.id.checkbox_remember_me)
+        textForgotPassword = findViewById(R.id.text_forgot_password)
+        layoutTermsContainer = findViewById(R.id.layout_terms_container)
+        checkboxTerms = findViewById(R.id.checkbox_terms)
+        layoutSessionProtectedRow = findViewById(R.id.layout_session_protected_row)
         btnSubmitAuth = findViewById(R.id.btn_submit_auth)
         progressAuth = findViewById(R.id.progress_auth)
         btnGoogleSignIn = findViewById(R.id.btn_google_sign_in)
@@ -134,13 +172,17 @@ class LoginActivity : AppCompatActivity() {
         val savedEmail = UserSessionManager.getUserEmail(this)
         if (savedEmail.isNotBlank()) {
             editEmail.setText(savedEmail)
+            checkboxRememberMe.isChecked = true
         }
 
         setupTabs()
         setupPasswordToggle()
+        setupPasswordStrengthMeter()
+        setupForgotPassword()
         setupAuthSubmission()
         setupGoogleSignIn()
         setupBiometricUnlock()
+        updateTabUi()
     }
 
     private fun setupTabs() {
@@ -173,41 +215,126 @@ class LoginActivity : AppCompatActivity() {
 
     private fun updateTabUi() {
         hideStatusMessage()
+        val cyan = Color.parseColor("#00D8F6")
+        val muted = Color.parseColor("#8B9BB0")
         if (isSignUpMode) {
-            tabSignUp.setBackgroundResource(R.drawable.bg_auth_tab_selected)
-            tabSignUp.setTextColor(ContextCompat.getColor(this, R.color.cyber_cyan))
+            textAuthTitle.text = "Create Account"
+            textAuthSubtitle.text = "Provision your protected analyst workspace."
+
+            tabSignUp.setBackgroundResource(R.drawable.bg_login_tab_active)
+            tabSignUp.setTextColor(cyan)
 
             tabSignIn.setBackgroundResource(android.R.color.transparent)
-            tabSignIn.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            tabSignIn.setTextColor(muted)
 
             layoutNameContainer.visibility = View.VISIBLE
+            layoutRegisterStrength.visibility = View.VISIBLE
+            layoutConfirmPasswordContainer.visibility = View.VISIBLE
+            layoutTermsContainer.visibility = View.VISIBLE
+            layoutRememberForgot.visibility = View.GONE
+            btnBiometricLogin.visibility = View.GONE
+            layoutSessionProtectedRow.visibility = View.GONE
             textAutoCreateHint.visibility = View.VISIBLE
-            textAutoCreateHint.text = "Already have an account? Tap here to SIGN IN."
-            btnSubmitAuth.text = "CREATE ACCOUNT"
+            textAutoCreateHint.text = "Already have an account? Sign In"
+            editPassword.hint = "Create a strong password"
+            btnSubmitAuth.text = "Create Secure Account"
+            updatePasswordStrength(editPassword.text?.toString().orEmpty())
         } else {
-            tabSignIn.setBackgroundResource(R.drawable.bg_auth_tab_selected)
-            tabSignIn.setTextColor(ContextCompat.getColor(this, R.color.cyber_cyan))
+            textAuthTitle.text = "Welcome Back"
+            textAuthSubtitle.text = "Secure your digital world."
+
+            tabSignIn.setBackgroundResource(R.drawable.bg_login_tab_active)
+            tabSignIn.setTextColor(cyan)
 
             tabSignUp.setBackgroundResource(android.R.color.transparent)
-            tabSignUp.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            tabSignUp.setTextColor(muted)
 
             layoutNameContainer.visibility = View.GONE
-            textAutoCreateHint.visibility = View.VISIBLE
-            textAutoCreateHint.text = "⚡ New here? Tap here to REGISTER and create your account."
-            btnSubmitAuth.text = "SIGN IN"
+            layoutRegisterStrength.visibility = View.GONE
+            layoutConfirmPasswordContainer.visibility = View.GONE
+            layoutTermsContainer.visibility = View.GONE
+            layoutRememberForgot.visibility = View.VISIBLE
+            btnBiometricLogin.visibility = View.VISIBLE
+            layoutSessionProtectedRow.visibility = View.VISIBLE
+            textAutoCreateHint.visibility = View.GONE
+            editPassword.hint = "Enter your password"
+            btnSubmitAuth.text = "Sign In  \u2192"
         }
     }
 
     private fun setupPasswordToggle() {
         btnTogglePassword.setOnClickListener {
             isPasswordVisible = !isPasswordVisible
-            val selection = editPassword.selectionEnd
-            if (isPasswordVisible) {
-                editPassword.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            val selection = editPassword.selectionEnd.coerceAtLeast(0)
+            editPassword.inputType = if (isPasswordVisible) {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             } else {
-                editPassword.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             }
             editPassword.setSelection(selection)
+        }
+        btnToggleConfirmPassword.setOnClickListener {
+            isConfirmPasswordVisible = !isConfirmPasswordVisible
+            val selection = editConfirmPassword.selectionEnd.coerceAtLeast(0)
+            editConfirmPassword.inputType = if (isConfirmPasswordVisible) {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            } else {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            editConfirmPassword.setSelection(selection)
+        }
+    }
+
+    private fun setupPasswordStrengthMeter() {
+        editPassword.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (isSignUpMode) {
+                    updatePasswordStrength(s?.toString().orEmpty())
+                }
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+    }
+
+    private fun updatePasswordStrength(password: String) {
+        var score = 0
+        if (password.length >= 8) score++
+        if (password.any(Char::isUpperCase) && password.any(Char::isLowerCase)) score++
+        if (password.any(Char::isDigit)) score++
+        if (password.any { !it.isLetterOrDigit() }) score++
+
+        val activeColor = when (score) {
+            0 -> Color.parseColor("#1D2B3A")
+            1 -> Color.parseColor("#F87171")
+            2 -> Color.parseColor("#FBBF24")
+            3 -> Color.parseColor("#00D8F6")
+            else -> Color.parseColor("#34D399")
+        }
+        val inactiveColor = Color.parseColor("#1D2B3A")
+        strengthBars.forEachIndexed { index, bar ->
+            bar.setBackgroundColor(if (index < score) activeColor else inactiveColor)
+        }
+        textPasswordStrengthHint.text = when {
+            password.isEmpty() -> "Enter 8+ chars"
+            password.length < 6 -> "Min 6 chars"
+            score <= 1 -> "Weak"
+            score == 2 -> "Fair"
+            score == 3 -> "Strong"
+            else -> "Very strong"
+        }
+        textPasswordStrengthHint.setTextColor(
+            if (password.isEmpty()) Color.parseColor("#8B9BB0") else activeColor
+        )
+    }
+
+    private fun setupForgotPassword() {
+        textForgotPassword.setOnClickListener {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Password Recovery")
+                .setMessage("Use 'Continue with Google' for instant passwordless access, or contact your SecureShield AI administrator to reset your workspace password.")
+                .setPositiveButton("OK", null)
+                .show()
         }
     }
 
@@ -230,6 +357,16 @@ class LoginActivity : AppCompatActivity() {
             }
 
             if (isSignUpMode) {
+                val confirmPassword = editConfirmPassword.text.toString().trim()
+                if (confirmPassword != password) {
+                    showStatusMessage("Passwords do not match.", isError = true)
+                    editConfirmPassword.requestFocus()
+                    return@setOnClickListener
+                }
+                if (!checkboxTerms.isChecked) {
+                    showStatusMessage("Please agree to the Terms & Conditions and Security Policy.", isError = true)
+                    return@setOnClickListener
+                }
                 executeRegister(email, password, fullName)
             } else {
                 executeLogin(email, password, fullName)

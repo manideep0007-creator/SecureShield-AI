@@ -1,11 +1,17 @@
 package com.secureshield.ai.update
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.pm.PackageInfoCompat
+import com.google.gson.JsonParseException
 import com.secureshield.ai.BuildConfig
 import com.secureshield.ai.network.SecureShieldApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.IOException
 
 /**
  * Unified seamless update coordinator supporting:
@@ -19,6 +25,23 @@ class AppUpdateCoordinator(
 ) {
     companion object {
         private const val REQUEST_TIMEOUT_MS = 10_000L
+
+        fun getInstalledVersion(context: Context): Pair<Int, String> {
+            return try {
+                val pm = context.packageManager
+                val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(context.packageName, 0)
+                }
+                val code = PackageInfoCompat.getLongVersionCode(info).toInt()
+                val name = info.versionName?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+                code to name
+            } catch (_: Exception) {
+                BuildConfig.VERSION_CODE to BuildConfig.VERSION_NAME
+            }
+        }
     }
 
     suspend fun checkForUpdates(context: Context?): UpdateCheckResult = withContext(Dispatchers.IO) {
@@ -67,39 +90,96 @@ class AppUpdateCoordinator(
             }
 
             val body = resp.body()!!
-            val latestCode = body.get("latest_version_code")?.takeIf { !it.isJsonNull }?.asInt ?: currentCode
-            val latestName = body.get("latest_version_name")?.takeIf { !it.isJsonNull }?.asString ?: currentName
-            val downloadUrl = body.get("apk_download_url")?.takeIf { !it.isJsonNull }?.asString
-            val sha256 = body.get("apk_sha256")?.takeIf { !it.isJsonNull }?.asString
-            val releaseNotes = body.get("release_notes")?.takeIf { !it.isJsonNull }?.asString ?: ""
+            val releaseAvailable = body.get("release_available")?.takeIf { !it.isJsonNull }?.asBoolean
+            val latestCodeElement = body.get("latest_version_code")?.takeIf { !it.isJsonNull }
+            val latestNameElement = body.get("latest_version_name")?.takeIf { !it.isJsonNull }
+
+            if (releaseAvailable != false && (latestCodeElement == null || latestNameElement == null)) {
+                return@withContext errorResult(
+                    currentCode,
+                    currentName,
+                    "Invalid update metadata received from server."
+                )
+            }
+
+            val latestCode = latestCodeElement?.asInt ?: currentCode
+            val latestName = latestNameElement?.asString?.trim()?.takeIf { it.isNotEmpty() } ?: currentName
+            if (latestCode <= 0) {
+                return@withContext errorResult(
+                    currentCode,
+                    currentName,
+                    "Invalid update metadata received from server."
+                )
+            }
+
+            val downloadUrl = body.get("apk_download_url")?.takeIf { !it.isJsonNull }?.asString?.trim()
+            val sha256 = body.get("apk_sha256")?.takeIf { !it.isJsonNull }?.asString?.trim()
+            val releaseNotes = body.get("release_notes")?.takeIf { !it.isJsonNull }?.asString?.trim() ?: ""
 
             val hasValidArtifact = !downloadUrl.isNullOrBlank() &&
                 downloadUrl.startsWith("https://", ignoreCase = true) &&
                 !sha256.isNullOrBlank() &&
-                sha256.trim().matches(Regex("^[0-9a-fA-F]{64}$"))
-            val isNewer = latestCode > currentCode && hasValidArtifact
+                sha256.matches(Regex("^[0-9a-fA-F]{64}$"))
+
+            if (releaseAvailable == false || latestCode <= currentCode) {
+                return@withContext UpdateCheckResult(
+                    currentVersionCode = currentCode,
+                    currentVersionName = currentName,
+                    availableVersionCode = currentCode,
+                    availableVersionName = currentName,
+                    status = UpdateAvailabilityStatus.UP_TO_DATE,
+                    channel = UpdateChannel.DIRECT_APK
+                )
+            }
+
+            if (!hasValidArtifact) {
+                return@withContext errorResult(
+                    currentCode,
+                    currentName,
+                    "Invalid update metadata received from server."
+                )
+            }
+
             UpdateCheckResult(
                 currentVersionCode = currentCode,
                 currentVersionName = currentName,
-                availableVersionCode = if (isNewer) latestCode else currentCode,
-                availableVersionName = if (isNewer) latestName else currentName,
-                status = if (isNewer) UpdateAvailabilityStatus.UPDATE_AVAILABLE else UpdateAvailabilityStatus.UP_TO_DATE,
+                availableVersionCode = latestCode,
+                availableVersionName = latestName,
+                status = UpdateAvailabilityStatus.UPDATE_AVAILABLE,
                 channel = UpdateChannel.DIRECT_APK,
-                downloadUrl = if (isNewer) downloadUrl else null,
-                expectedSha256 = if (isNewer) sha256 else null,
-                releaseNotes = if (isNewer) releaseNotes else ""
+                downloadUrl = downloadUrl,
+                expectedSha256 = sha256,
+                releaseNotes = releaseNotes
             )
+        } catch (_: TimeoutCancellationException) {
+            errorResult(currentCode, currentName, "Network unavailable or request timed out.")
+        } catch (_: IOException) {
+            errorResult(currentCode, currentName, "Network unavailable. Check your internet connection.")
         } catch (e: Exception) {
-            UpdateCheckResult(
-                currentVersionCode = currentCode,
-                currentVersionName = currentName,
-                availableVersionCode = currentCode,
-                availableVersionName = currentName,
-                status = UpdateAvailabilityStatus.ERROR,
-                channel = UpdateChannel.DIRECT_APK,
-                errorMessage = "Update check unavailable (${e.javaClass.simpleName})."
-            )
+            val msg = when (e) {
+                is JsonParseException,
+                is IllegalStateException,
+                is NumberFormatException,
+                is UnsupportedOperationException,
+                is ClassCastException -> "Invalid update metadata received from server."
+                else -> "Update check unavailable (${e.javaClass.simpleName})."
+            }
+            errorResult(currentCode, currentName, msg)
         }
     }
+
+    private fun errorResult(
+        currentCode: Int,
+        currentName: String,
+        message: String
+    ): UpdateCheckResult = UpdateCheckResult(
+        currentVersionCode = currentCode,
+        currentVersionName = currentName,
+        availableVersionCode = currentCode,
+        availableVersionName = currentName,
+        status = UpdateAvailabilityStatus.ERROR,
+        channel = UpdateChannel.DIRECT_APK,
+        errorMessage = message
+    )
 }
 
