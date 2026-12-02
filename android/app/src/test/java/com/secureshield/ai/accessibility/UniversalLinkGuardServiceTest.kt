@@ -282,4 +282,50 @@ class UniversalLinkGuardServiceTest {
         assertFalse(requestBody.contains("4821"))
         assertTrue(requestBody.contains("[redacted]"))
     }
+
+    @Test
+    fun cachedUserBlockedDomain_triggersGuardianAlertWithoutCloudScanOrPhishingMislabel() = runTest {
+        val blockedUrl = "https://user-blocked.example.org/portal"
+        val repStore = com.secureshield.ai.vpn.LocalReputationStore(context)
+        repStore.clear()
+        val now = System.currentTimeMillis()
+        repStore.put(
+            com.secureshield.ai.vpn.ReputationEntry(
+                domain = "user-blocked.example.org",
+                verdict = com.secureshield.ai.vpn.ReputationVerdict.BLOCK,
+                riskScore = 88f,
+                source = "guardian_keep_safe",
+                reason = "Blocked by user via Guardian Keep Safe (Deceptive)",
+                updatedAtMillis = now,
+                expiresAtMillis = now + 24L * 60L * 60L * 1000L,
+                userAllowlisted = false
+            )
+        )
+        repStore.close()
+
+        val app = context as android.app.Application
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        nm.cancelAll()
+        val shadowNm = org.robolectric.Shadows.shadowOf(nm)
+
+        service.processVisibleText("Visit $blockedUrl now", "com.chat.app")
+
+        // Must NOT make a cloud scan call for a domain already in BLOCK cache
+        assertEquals(0, mockWebServer.requestCount)
+
+        // Must post a distinct Guardian Blocked Domain notification (not mislabeled as confirmed phishing)
+        val notifications = shadowNm.allNotifications
+        assertEquals(1, notifications.size)
+        val title = notifications[0].extras.getString(android.app.Notification.EXTRA_TITLE) ?: ""
+        assertTrue("Expected blocked-domain title, got: $title", title.contains("Blocked Domain"))
+        assertFalse("Must not mislabel user-blocked domain as confirmed phishing", title.contains("Phishing"))
+
+        // Second sighting of the exact same URL must not post duplicate notifications
+        service.processVisibleText("Visit $blockedUrl now", "com.chat.app")
+        assertEquals(1, shadowNm.allNotifications.size)
+        assertEquals(0, mockWebServer.requestCount)
+
+        com.secureshield.ai.vpn.LocalReputationStore(context).use { it.clear() }
+    }
 }

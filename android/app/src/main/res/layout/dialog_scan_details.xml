@@ -185,19 +185,12 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="7-ENGINE DIAGNOSTIC MATRIX"
+                    android:text="WHY WAS THIS FLAGGED?"
                     android:textSize="11sp"
                     android:textStyle="bold"
                     android:textColor="@color/text_muted"
                     android:letterSpacing="0.08"
                     android:layout_marginBottom="10dp" />
-
-                <!-- Dynamic Engines List Container -->
-                <LinearLayout
-                    android:id="@+id/dialog_container_engines"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical" />
 
                 <!-- Narrative Evidence / Reason Bullets -->
                 <TextView
@@ -206,9 +199,28 @@
                     android:layout_height="wrap_content"
                     android:text="• Suspicious domain pattern\n• Obfuscated IP host routing"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp"
+                    android:textSize="13sp"
                     android:lineSpacingExtra="4dp"
                     android:layout_marginTop="4dp" />
+
+                <TextView
+                    android:id="@+id/dialog_btn_toggle_technical"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Show technical details"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/cyber_cyan"
+                    android:paddingTop="12dp"
+                    android:paddingBottom="4dp" />
+
+                <!-- Optional Expandable Technical Details Container -->
+                <LinearLayout
+                    android:id="@+id/dialog_container_engines"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

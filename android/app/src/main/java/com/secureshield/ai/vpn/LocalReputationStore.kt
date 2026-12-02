@@ -5,6 +5,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
+import java.util.concurrent.CopyOnWriteArraySet
+
 enum class ReputationVerdict {
     ALLOW,
     WARN,
@@ -41,6 +43,22 @@ class LocalReputationStore(
         private const val DB_VERSION = 1
         private const val TABLE_REPUTATION = "domain_reputation"
         const val DEFAULT_MAX_ENTRIES = 5000
+
+        private val domainChangeListeners = CopyOnWriteArraySet<(String) -> Unit>()
+
+        fun addDomainChangeListener(listener: (String) -> Unit) {
+            domainChangeListeners.add(listener)
+        }
+
+        fun removeDomainChangeListener(listener: (String) -> Unit) {
+            domainChangeListeners.remove(listener)
+        }
+
+        private fun notifyDomainChanged(domain: String) {
+            for (listener in domainChangeListeners) {
+                runCatching { listener(domain) }
+            }
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -117,6 +135,7 @@ class LocalReputationStore(
         } finally {
             db.endTransaction()
         }
+        notifyDomainChanged(entry.domain)
     }
 
     @Synchronized
@@ -143,6 +162,7 @@ class LocalReputationStore(
         } finally {
             db.endTransaction()
         }
+        entries.forEach { notifyDomainChanged(it.domain) }
     }
 
     @Synchronized
@@ -163,6 +183,7 @@ class LocalReputationStore(
             )
         } else {
             writableDatabase.delete(TABLE_REPUTATION, "domain = ? AND user_allowlisted = 1", arrayOf(normalized))
+            notifyDomainChanged(normalized)
         }
     }
 

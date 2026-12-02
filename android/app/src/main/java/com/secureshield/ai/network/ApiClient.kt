@@ -110,6 +110,34 @@ data class BatchReputationResponse(
     val degraded: Boolean = false
 )
 
+data class GmailPushStatusResponse(
+    val pubsub_configured: Boolean = false,
+    val fcm_configured: Boolean = false,
+    val push_ready: Boolean = false,
+    val topic_name: String? = null,
+    val required_setup: List<String> = emptyList()
+)
+
+data class GmailPushRegisterRequest(
+    val google_id_token: String,
+    val gmail_profile_email: String,
+    val fcm_token: String,
+    val previous_fcm_token: String? = null,
+    val watch_expiration_ms: Long = 0L,
+    val history_id: String? = null
+)
+
+data class GmailPushRegisterResponse(
+    val status: String? = null,
+    val account_id: String? = null,
+    val push_ready: Boolean = false
+)
+
+data class GmailPushUnregisterRequest(
+    val account_id: String? = null,
+    val fcm_token: String? = null
+)
+
 interface SecureShieldApi {
     @POST("/api/scan")
     suspend fun scan(@Body request: ScanInput): Response<JsonObject>
@@ -146,6 +174,15 @@ interface SecureShieldApi {
 
     @POST("/api/network/reputation/batch")
     suspend fun checkDomainReputationBatch(@Body request: BatchReputationRequest): Response<BatchReputationResponse>
+
+    @retrofit2.http.GET("/api/gmail/push/status")
+    suspend fun getGmailPushStatus(): Response<GmailPushStatusResponse>
+
+    @POST("/api/gmail/push/register")
+    suspend fun registerGmailPushDevice(@Body request: GmailPushRegisterRequest): Response<GmailPushRegisterResponse>
+
+    @POST("/api/gmail/push/unregister")
+    suspend fun unregisterGmailPushDevice(@Body request: GmailPushUnregisterRequest): Response<JsonObject>
 }
 
 class MalformedScanResponseException(message: String) : RuntimeException(message)
@@ -284,7 +321,7 @@ object ApiClient {
                 val builder = request.newBuilder()
                 val authToken = authTokenProvider?.invoke()
                 if (!authToken.isNullOrBlank() && request.header("Authorization") == null) {
-                    builder.header("Authorization", "Bearer $authToken")
+                    builder.header("Authorization", formatBearerHeader(authToken))
                 }
                 chain.proceed(builder.build())
             }
@@ -332,12 +369,31 @@ object ApiClient {
         return if (!trimmed.endsWith("/")) "$trimmed/" else trimmed
     }
 
+    internal const val COLD_START_TIMEOUT_MS = 60_000L
+    internal const val WARM_HEALTH_TIMEOUT_MS = 10_000L
+    internal const val WARM_SCAN_TIMEOUT_MS = 15_000L
+
+    fun formatBearerHeader(token: String): String {
+        val trimmed = token.trim()
+        return if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
+            "Bearer ${trimmed.substring(7).trim()}"
+        } else {
+            "Bearer $trimmed"
+        }
+    }
+
+    fun effectiveHealthTimeoutMs(): Long =
+        if (isServerAwake) WARM_HEALTH_TIMEOUT_MS else COLD_START_TIMEOUT_MS
+
+    fun effectiveScanTimeoutMs(): Long =
+        if (isServerAwake) WARM_SCAN_TIMEOUT_MS else COLD_START_TIMEOUT_MS
+
     /**
      * Performs a lightweight backend availability check using the configured [baseUrl].
      */
     suspend fun checkHealth(): Boolean = withContext(Dispatchers.IO) {
         try {
-            val response = withTimeout(10000L) {
+            val response = withTimeout(effectiveHealthTimeoutMs()) {
                 api.healthCheck()
             }
             val healthy = response.isSuccessful
@@ -370,7 +426,7 @@ object ApiClient {
         }
         try {
             scanCoordinator.deduplicate(scanKey) {
-                val response = withTimeout(10000L) {
+                val response = withTimeout(effectiveScanTimeoutMs()) {
                     api.scan(input)
                 }
                 val code = response.code()
@@ -487,7 +543,7 @@ object ApiClient {
                 val builder = request.newBuilder()
                 val authToken = authTokenProvider?.invoke()
                 if (!authToken.isNullOrBlank() && request.header("Authorization") == null) {
-                    builder.header("Authorization", "Bearer $authToken")
+                    builder.header("Authorization", formatBearerHeader(authToken))
                 }
                 chain.proceed(builder.build())
             }

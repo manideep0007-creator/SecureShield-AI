@@ -47,12 +47,15 @@ object BackgroundScanner {
             try {
                 val input = email.toScanInput()
                 val result = deps.scan(input)
-                if (result != null) {
+                val isIncompleteOrFailed = result == null ||
+                    result.status == "failed_scan" ||
+                    result.status == "local_heuristic_scan"
+                if (!isIncompleteOrFailed && result != null) {
                     deps.saveHistory(result, "gmail")
                     deps.notifyScanResult(result, email.subject?.ifBlank { email.messageId } ?: email.messageId)
                     deps.markProcessed(email.messageId)
                 }
-                // null result: do NOT mark processed — eligible for retry
+                // null, failed, or offline-fallback result: do NOT mark processed or save as Safe — eligible for retry
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {

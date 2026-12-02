@@ -87,18 +87,8 @@ class DeepNeuralAuditManagerTest {
     private fun buildFakeApi(
         meResponse: () -> Response<com.google.gson.JsonObject>,
         scanResponse: (ScanInput) -> Response<com.google.gson.JsonObject>
-    ): SecureShieldApi = object : SecureShieldApi {
+    ): SecureShieldApi = object : com.secureshield.ai.network.FakeSecureShieldApi() {
         override suspend fun scan(request: ScanInput) = scanResponse(request)
-        override suspend fun sendFeedback(request: FeedbackRequest): Response<FeedbackSubmissionResponse> =
-            throw UnsupportedOperationException()
-        override suspend fun register(request: com.secureshield.ai.auth.RegisterRequest) =
-            throw UnsupportedOperationException()
-        override suspend fun login(request: com.secureshield.ai.auth.LoginRequest) =
-            throw UnsupportedOperationException()
-        override suspend fun googleAuth(request: com.secureshield.ai.auth.GoogleAuthRequest) =
-            throw UnsupportedOperationException()
-        override suspend fun logout(token: String) = throw UnsupportedOperationException()
-        override suspend fun healthCheck() = throw UnsupportedOperationException()
         override suspend fun readinessCheck() = Response.success(
             JsonParser.parseString("""{"status":"ready","initialized":true}""").asJsonObject
         )
@@ -106,8 +96,6 @@ class DeepNeuralAuditManagerTest {
             JsonParser.parseString("""{"threat_urls_count":42,"status":"ready"}""").asJsonObject
         )
         override suspend fun getCurrentUser() = meResponse()
-        override suspend fun checkDomainReputationBatch(request: BatchReputationRequest): Response<BatchReputationResponse> =
-            throw UnsupportedOperationException()
     }
 
     @Test

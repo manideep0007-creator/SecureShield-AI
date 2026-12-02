@@ -121,11 +121,8 @@ class UniversalLinkGuardService : AccessibilityService() {
                         )
                     )
 
-                    // Zero-delay pre-flight check: evaluate on-device immediately (<2ms)
-                    val instantVerdict = OnDeviceHeuristicEngine.scan(input)
-                    handleScanVerdict(instantVerdict, sourcePackage, targetDisplay = url)
-
-                    // Avoid redundant cloud scan if local reputation cache already has a fresh BLOCK/ALLOW verdict
+                    // Check local reputation cache first so user-blocked or allowlisted domains
+                    // are handled without unnecessary cloud scans.
                     val repStore = com.secureshield.ai.vpn.LocalReputationStore(applicationContext)
                     val cachedDomainRep = try {
                         com.secureshield.ai.vpn.DomainNormalizer.normalize(url)?.let { host ->
@@ -134,13 +131,21 @@ class UniversalLinkGuardService : AccessibilityService() {
                     } finally {
                         repStore.close()
                     }
+                    if (cachedDomainRep != null && cachedDomainRep.verdict == com.secureshield.ai.vpn.ReputationVerdict.BLOCK) {
+                        val blockedVerdict = buildBlockedDomainVerdict(url, cachedDomainRep)
+                        handleScanVerdict(blockedVerdict, sourcePackage, targetDisplay = url)
+                        continue
+                    }
                     if (cachedDomainRep != null &&
-                        (cachedDomainRep.verdict == com.secureshield.ai.vpn.ReputationVerdict.BLOCK ||
-                            (cachedDomainRep.verdict == com.secureshield.ai.vpn.ReputationVerdict.ALLOW &&
-                                cachedDomainRep.userAllowlisted))
+                        cachedDomainRep.verdict == com.secureshield.ai.vpn.ReputationVerdict.ALLOW &&
+                        cachedDomainRep.userAllowlisted
                     ) {
                         continue
                     }
+
+                    // Zero-delay pre-flight check: evaluate on-device immediately (<2ms)
+                    val instantVerdict = OnDeviceHeuristicEngine.scan(input)
+                    handleScanVerdict(instantVerdict, sourcePackage, targetDisplay = url)
 
                     val success = try {
                         scanAndReport(input, sourcePackage, targetDisplay = url)
@@ -345,6 +350,52 @@ class UniversalLinkGuardService : AccessibilityService() {
         object Success : ScanAttemptOutcome()
         data class RetryableFailure(val reason: String?) : ScanAttemptOutcome()
         data class NonRetryableFailure(val reason: String?) : ScanAttemptOutcome()
+    }
+
+    private fun buildBlockedDomainVerdict(
+        url: String,
+        entry: com.secureshield.ai.vpn.ReputationEntry
+    ): UnifiedScanResponse {
+        val isUserBlocked = entry.source == "guardian_keep_safe"
+        val classification = if (isUserBlocked) "Blocked" else "Deceptive"
+        val effectiveScore = if (entry.riskScore in 0f..100f) {
+            entry.riskScore
+        } else if (isUserBlocked) {
+            0f
+        } else {
+            75f
+        }
+        val flags = if (isUserBlocked) listOf("user_blocked_domain") else listOf("cached_block_entry")
+        val reason = entry.reason.ifBlank {
+            if (isUserBlocked) {
+                "Domain (${entry.domain}) was previously blocked via Guardian Keep Safe."
+            } else {
+                "Domain (${entry.domain}) is blocked by local threat reputation."
+            }
+        }
+        val assessment = com.secureshield.ai.network.RiskAssessment(
+            risk_score = effectiveScore,
+            classification = classification,
+            confidence = 0.90f,
+            contributing_engines = listOf("local_reputation_store"),
+            ignored_engines = emptyList(),
+            flags = flags,
+            evidence = emptyList(),
+            reasons = listOf(reason),
+            recommended_action = "Avoid opening $url. Domain is currently blocked by SecureShield."
+        )
+        return UnifiedScanResponse(
+            scan_id = "local-block-${java.util.UUID.randomUUID()}",
+            status = "local_reputation_block",
+            results = emptyList(),
+            total_engines = 1,
+            completed_engines = 1,
+            skipped_engines = 0,
+            risk_assessment = assessment,
+            risk_score = effectiveScore,
+            classification = classification,
+            warnings = emptyList()
+        )
     }
 
     private fun handleScanVerdict(result: UnifiedScanResponse, sourcePackage: String, targetDisplay: String) {

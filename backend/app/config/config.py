@@ -3,6 +3,7 @@ from pydantic import PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MIN_PRODUCTION_API_KEY_LENGTH = 24
+MIN_GMAIL_HMAC_SECRET_LENGTH = 32
 
 KNOWN_INSECURE_API_KEYS = frozenset({
     "secureshield_dev_secret_key_2026",
@@ -11,6 +12,14 @@ KNOWN_INSECURE_API_KEYS = frozenset({
     "test-api-key",
     "changeme",
     "secret",
+})
+
+KNOWN_INSECURE_GMAIL_HMAC_SECRETS = frozenset({
+    "secureshield-dev-gmail-hmac-secret-2026",
+    "your_gmail_account_hmac_secret_here",
+    "changeme",
+    "secret",
+    "test-hmac-secret",
 })
 
 KNOWN_INSECURE_GOOGLE_CLIENT_IDS = frozenset({
@@ -49,6 +58,53 @@ class Settings(BaseSettings):
 
     # External threat intelligence timeout
     EXTERNAL_INTEL_TIMEOUT_SECONDS: float = 4.0
+
+    # Gmail Cloud Pub/Sub & Firebase Cloud Messaging (FCM) configuration
+    GMAIL_PUSH_ENABLED: bool = False
+    GMAIL_PUBSUB_TOPIC: str | None = None
+    GMAIL_PUBSUB_SUBSCRIPTION: str | None = None
+    GMAIL_PUBSUB_AUDIENCE: str | None = None
+    GMAIL_PUBSUB_SERVICE_ACCOUNT_EMAIL: str | None = None
+    FCM_PROJECT_ID: str | None = None
+    FCM_SERVICE_ACCOUNT_JSON: str | None = None
+    GMAIL_ACCOUNT_HMAC_SECRET: str | None = None
+
+    def is_gmail_push_enabled(self) -> bool:
+        if "GMAIL_PUSH_ENABLED" in self._explicit_init_fields:
+            return bool(self.GMAIL_PUSH_ENABLED)
+        env_val = os.getenv("GMAIL_PUSH_ENABLED")
+        if env_val is not None:
+            return env_val.strip().lower() in ("1", "true", "yes", "on")
+        return bool(self.GMAIL_PUSH_ENABLED)
+
+    def is_gmail_hmac_configured(self) -> bool:
+        raw = self._resolve_production_secret("GMAIL_ACCOUNT_HMAC_SECRET")
+        clean = (raw or "").strip()
+        if not clean or clean in KNOWN_INSECURE_GMAIL_HMAC_SECRETS:
+            return False
+        return len(clean) >= MIN_GMAIL_HMAC_SECRET_LENGTH
+
+    def is_gmail_pubsub_configured(self) -> bool:
+        return bool(
+            (os.getenv("GMAIL_PUBSUB_TOPIC") or self.GMAIL_PUBSUB_TOPIC or "").strip()
+            and (os.getenv("GMAIL_PUBSUB_SUBSCRIPTION") or self.GMAIL_PUBSUB_SUBSCRIPTION or "").strip()
+            and (os.getenv("GMAIL_PUBSUB_AUDIENCE") or self.GMAIL_PUBSUB_AUDIENCE or "").strip()
+            and (os.getenv("GMAIL_PUBSUB_SERVICE_ACCOUNT_EMAIL") or self.GMAIL_PUBSUB_SERVICE_ACCOUNT_EMAIL or "").strip()
+        )
+
+    def is_fcm_configured(self) -> bool:
+        return bool(
+            (os.getenv("FCM_PROJECT_ID") or self.FCM_PROJECT_ID or "").strip()
+            and (os.getenv("FCM_SERVICE_ACCOUNT_JSON") or self.FCM_SERVICE_ACCOUNT_JSON or "").strip()
+        )
+
+    def is_gmail_push_ready(self) -> bool:
+        if not self.is_gmail_push_enabled():
+            return False
+        hmac_ok = self.is_gmail_hmac_configured() if self.is_production() else bool(
+            (os.getenv("GMAIL_ACCOUNT_HMAC_SECRET") or self.GMAIL_ACCOUNT_HMAC_SECRET or "dev").strip()
+        )
+        return hmac_ok and self.is_gmail_pubsub_configured() and self.is_fcm_configured()
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -115,5 +171,21 @@ class Settings(BaseSettings):
                     "Production security violation: GOOGLE_CLIENT_ID must be explicitly configured in production "
                     "and cannot use test/development defaults."
                 )
+
+            if self.is_gmail_push_enabled():
+                if not self.is_gmail_hmac_configured():
+                    raise ValueError(
+                        f"Production security violation: GMAIL_ACCOUNT_HMAC_SECRET must be at least "
+                        f"{MIN_GMAIL_HMAC_SECRET_LENGTH} characters and cannot use a placeholder secret when Gmail push is enabled."
+                    )
+                if not self.is_gmail_pubsub_configured():
+                    raise ValueError(
+                        "Production security violation: GMAIL_PUBSUB_TOPIC, GMAIL_PUBSUB_SUBSCRIPTION, "
+                        "GMAIL_PUBSUB_AUDIENCE, and GMAIL_PUBSUB_SERVICE_ACCOUNT_EMAIL must all be configured when Gmail push is enabled."
+                    )
+                if not self.is_fcm_configured():
+                    raise ValueError(
+                        "Production security violation: FCM_PROJECT_ID and FCM_SERVICE_ACCOUNT_JSON must be configured when Gmail push is enabled."
+                    )
 
 settings = Settings()

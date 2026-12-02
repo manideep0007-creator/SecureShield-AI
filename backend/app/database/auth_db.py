@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import logging
 import os
 import re
@@ -105,6 +106,73 @@ def init_auth_db() -> None:
         """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at)")
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS gmail_push_devices (
+                user_id TEXT NOT NULL,
+                account_hash TEXT NOT NULL,
+                fcm_token TEXT NOT NULL,
+                watch_expiration_ms INTEGER NOT NULL DEFAULT 0,
+                last_history_id TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, account_hash, fcm_token),
+                FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_gmail_push_account_hash ON gmail_push_devices(account_hash)")
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS gmail_pubsub_events (
+                message_id TEXT PRIMARY KEY,
+                account_hash TEXT NOT NULL,
+                history_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_retry_at REAL NOT NULL DEFAULT 0,
+                claimed_by TEXT,
+                claimed_at REAL NOT NULL DEFAULT 0,
+                last_error TEXT,
+                received_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        cursor.execute("PRAGMA table_info(gmail_pubsub_events)")
+        pubsub_cols = {row[1] for row in cursor.fetchall()}
+        if "status" not in pubsub_cols:
+            cursor.execute("ALTER TABLE gmail_pubsub_events ADD COLUMN status TEXT NOT NULL DEFAULT 'PENDING'")
+        if "attempts" not in pubsub_cols:
+            cursor.execute("ALTER TABLE gmail_pubsub_events ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+        if "next_retry_at" not in pubsub_cols:
+            cursor.execute("ALTER TABLE gmail_pubsub_events ADD COLUMN next_retry_at REAL NOT NULL DEFAULT 0")
+        if "claimed_by" not in pubsub_cols:
+            cursor.execute("ALTER TABLE gmail_pubsub_events ADD COLUMN claimed_by TEXT")
+        if "claimed_at" not in pubsub_cols:
+            cursor.execute("ALTER TABLE gmail_pubsub_events ADD COLUMN claimed_at REAL NOT NULL DEFAULT 0")
+        if "last_error" not in pubsub_cols:
+            cursor.execute("ALTER TABLE gmail_pubsub_events ADD COLUMN last_error TEXT")
+        if "updated_at" not in pubsub_cols:
+            cursor.execute("ALTER TABLE gmail_pubsub_events ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_gmail_pubsub_account_hist ON gmail_pubsub_events(account_hash, history_id)")
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                migration_id TEXT PRIMARY KEY,
+                applied_at TEXT NOT NULL
+            )
+        """)
+        legacy_mig_id = "2026_12_02_purge_legacy_sha256_gmail_push_devices"
+        applied = cursor.execute(
+            "SELECT 1 FROM schema_migrations WHERE migration_id = ?",
+            (legacy_mig_id,),
+        ).fetchone()
+        if not applied:
+            # Unsalted SHA-256 device rows cannot be safely converted to keyed HMAC-SHA256
+            # without the original Gmail identity; purge once so devices re-register cleanly.
+            cursor.execute("DELETE FROM gmail_push_devices")
+            cursor.execute(
+                "INSERT INTO schema_migrations (migration_id, applied_at) VALUES (?, ?)",
+                (legacy_mig_id, get_current_iso_timestamp()),
+            )
 
         # Migrate any legacy plaintext session tokens to SHA-256 hashes without invalidating active sessions
         cursor.execute("SELECT token FROM sessions")
@@ -597,3 +665,257 @@ def clean_expired_sessions() -> int:
     except Exception as exc:
         logger.warning("Session cleanup encountered non-fatal error: %s", exc)
         return 0
+
+
+def _get_gmail_hmac_secret() -> bytes:
+    configured = (os.getenv("GMAIL_ACCOUNT_HMAC_SECRET") or settings.GMAIL_ACCOUNT_HMAC_SECRET or "").strip()
+    if configured:
+        return configured.encode("utf-8")
+    if settings.is_production():
+        raise RuntimeError("GMAIL_ACCOUNT_HMAC_SECRET must be explicitly configured in production.")
+    # Deterministic dev-only fallback secret (distinct from plain unsalted SHA-256)
+    return b"secureshield-dev-gmail-hmac-secret-2026"
+
+
+def hash_gmail_account(email: str) -> str:
+    """Returns a keyed HMAC-SHA256 hex digest for a normalized Gmail address."""
+    normalized = email.strip().lower().encode("utf-8")
+    return hmac.new(_get_gmail_hmac_secret(), normalized, hashlib.sha256).hexdigest()
+
+
+def register_gmail_push_device(
+    user_id: str,
+    account_hash: str,
+    fcm_token: str,
+    watch_expiration_ms: int = 0,
+    last_history_id: str | None = None,
+    previous_fcm_token: str | None = None,
+) -> None:
+    init_auth_db()
+    now_iso = get_current_iso_timestamp()
+    norm_hash = account_hash.strip().lower()
+    clean_token = fcm_token.strip()
+    with get_db_connection(get_auth_db_path()) as conn:
+        if previous_fcm_token and previous_fcm_token.strip() and previous_fcm_token.strip() != clean_token:
+            conn.execute(
+                "DELETE FROM gmail_push_devices WHERE user_id = ? AND account_hash = ? AND fcm_token = ?",
+                (user_id, norm_hash, previous_fcm_token.strip()),
+            )
+        conn.execute(
+            """
+            INSERT INTO gmail_push_devices (user_id, account_hash, fcm_token, watch_expiration_ms, last_history_id, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, account_hash, fcm_token) DO UPDATE SET
+                watch_expiration_ms = excluded.watch_expiration_ms,
+                last_history_id = COALESCE(excluded.last_history_id, gmail_push_devices.last_history_id),
+                updated_at = excluded.updated_at
+            """,
+            (user_id, norm_hash, clean_token, int(watch_expiration_ms or 0), last_history_id, now_iso),
+        )
+
+
+def delete_fcm_token(fcm_token: str) -> int:
+    """Removes a permanently invalid/unregistered FCM token across device mappings."""
+    if not fcm_token or not fcm_token.strip():
+        return 0
+    init_auth_db()
+    with get_db_connection(get_auth_db_path()) as conn:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM gmail_push_devices WHERE fcm_token = ?", (fcm_token.strip(),))
+        return cursor.rowcount
+
+
+def unregister_gmail_push_device(
+    user_id: str,
+    account_hash: str | None = None,
+    fcm_token: str | None = None,
+) -> int:
+    init_auth_db()
+    with get_db_connection(get_auth_db_path()) as conn:
+        cursor = conn.cursor()
+        if account_hash and fcm_token:
+            cursor.execute(
+                "DELETE FROM gmail_push_devices WHERE user_id = ? AND account_hash = ? AND fcm_token = ?",
+                (user_id, account_hash.strip().lower(), fcm_token.strip()),
+            )
+        elif account_hash:
+            cursor.execute(
+                "DELETE FROM gmail_push_devices WHERE user_id = ? AND account_hash = ?",
+                (user_id, account_hash.strip().lower()),
+            )
+        else:
+            cursor.execute("DELETE FROM gmail_push_devices WHERE user_id = ?", (user_id,))
+        return cursor.rowcount
+
+
+def get_fcm_tokens_for_account_hash(account_hash: str) -> list[str]:
+    init_auth_db()
+    with get_db_connection(get_auth_db_path()) as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT fcm_token FROM gmail_push_devices WHERE account_hash = ?",
+            (account_hash.strip().lower(),),
+        ).fetchall()
+        return [r[0] for r in rows if r[0]]
+
+
+CLAIM_LEASE_SECONDS = 60.0
+
+
+def begin_pubsub_event(
+    message_id: str,
+    account_hash: str,
+    history_id: int,
+    worker_id: str = "webhook",
+    now_ts: float | None = None,
+) -> str:
+    """
+    Durably records and atomically claims a Pub/Sub event before delivery.
+    Returns one of: 'PROCESS', 'DUPLICATE_IGNORED', 'STALE_HISTORY'.
+    """
+    init_auth_db()
+    now_iso = get_current_iso_timestamp()
+    now_val = time.time() if now_ts is None else now_ts
+    norm_hash = account_hash.strip().lower()
+    clean_id = message_id.strip()
+    with get_db_connection(get_auth_db_path()) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+        existing = cursor.execute(
+            "SELECT status, claimed_at FROM gmail_pubsub_events WHERE message_id = ?",
+            (clean_id,),
+        ).fetchone()
+        if existing:
+            status, claimed_at = existing[0], float(existing[1] or 0.0)
+            if status in ("DISPATCHED", "NO_DEVICES", "FAILED"):
+                return "DUPLICATE_IGNORED"
+            if status == "PROCESSING" and (now_val - claimed_at) < CLAIM_LEASE_SECONDS:
+                return "DUPLICATE_IGNORED"
+            # PENDING, RETRY_REQUIRED, or expired PROCESSING lease -> claim atomically
+            cursor.execute(
+                """
+                UPDATE gmail_pubsub_events
+                SET status = 'PROCESSING', claimed_by = ?, claimed_at = ?, updated_at = ?
+                WHERE message_id = ?
+                """,
+                (worker_id, now_val, now_iso, clean_id),
+            )
+            return "PROCESS"
+
+        row = cursor.execute(
+            "SELECT MAX(history_id) FROM gmail_pubsub_events WHERE account_hash = ? AND status IN ('DISPATCHED', 'NO_DEVICES')",
+            (norm_hash,),
+        ).fetchone()
+        prev_max = int(row[0]) if row and row[0] is not None else 0
+        if int(history_id) <= prev_max:
+            return "STALE_HISTORY"
+
+        cursor.execute(
+            """
+            INSERT INTO gmail_pubsub_events (
+                message_id, account_hash, history_id, status, attempts, next_retry_at,
+                claimed_by, claimed_at, received_at, updated_at
+            )
+            VALUES (?, ?, ?, 'PROCESSING', 0, 0, ?, ?, ?, ?)
+            """,
+            (clean_id, norm_hash, int(history_id), worker_id, now_val, now_iso, now_iso),
+        )
+        return "PROCESS"
+
+
+def claim_due_pubsub_events(
+    worker_id: str,
+    now_ts: float | None = None,
+    limit: int = 20,
+) -> list[dict[str, Any]]:
+    """
+    Atomically claims due PENDING, RETRY_REQUIRED, or lease-expired PROCESSING events
+    using BEGIN IMMEDIATE so concurrent Uvicorn workers cannot claim the same event.
+    """
+    init_auth_db()
+    now_val = time.time() if now_ts is None else now_ts
+    lease_cutoff = now_val - CLAIM_LEASE_SECONDS
+    now_iso = get_current_iso_timestamp()
+    with get_db_connection(get_auth_db_path()) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute(
+            """
+            SELECT * FROM gmail_pubsub_events
+            WHERE (status IN ('PENDING', 'RETRY_REQUIRED') AND next_retry_at <= ?)
+               OR (status = 'PROCESSING' AND claimed_at <= ?)
+            ORDER BY received_at ASC
+            LIMIT ?
+            """,
+            (now_val, lease_cutoff, int(limit)),
+        ).fetchall()
+        claimed = [dict(r) for r in rows]
+        if claimed:
+            ids = [r["message_id"] for r in claimed]
+            placeholders = ",".join("?" for _ in ids)
+            conn.execute(
+                f"""
+                UPDATE gmail_pubsub_events
+                SET status = 'PROCESSING', claimed_by = ?, claimed_at = ?, updated_at = ?
+                WHERE message_id IN ({placeholders})
+                """,
+                [worker_id, now_val, now_iso, *ids],
+            )
+        return claimed
+
+
+def update_pubsub_event_state(
+    message_id: str,
+    status: str,
+    attempts: int | None = None,
+    next_retry_at: float = 0.0,
+    last_error: str | None = None,
+) -> None:
+    init_auth_db()
+    now_iso = get_current_iso_timestamp()
+    with get_db_connection(get_auth_db_path()) as conn:
+        if attempts is not None:
+            conn.execute(
+                """
+                UPDATE gmail_pubsub_events
+                SET status = ?, attempts = ?, next_retry_at = ?, last_error = ?, updated_at = ?
+                WHERE message_id = ?
+                """,
+                (status, int(attempts), float(next_retry_at), last_error, now_iso, message_id.strip()),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE gmail_pubsub_events
+                SET status = ?, next_retry_at = ?, last_error = ?, updated_at = ?
+                WHERE message_id = ?
+                """,
+                (status, float(next_retry_at), last_error, now_iso, message_id.strip()),
+            )
+
+
+def get_pubsub_event(message_id: str) -> dict[str, Any] | None:
+    init_auth_db()
+    with get_db_connection(get_auth_db_path()) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT * FROM gmail_pubsub_events WHERE message_id = ?",
+            (message_id.strip(),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def get_retryable_pubsub_events(now_ts: float | None = None, limit: int = 20) -> list[dict[str, Any]]:
+    init_auth_db()
+    now_val = time.time() if now_ts is None else now_ts
+    with get_db_connection(get_auth_db_path()) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT * FROM gmail_pubsub_events
+            WHERE status IN ('PENDING', 'RETRY_REQUIRED') AND next_retry_at <= ?
+            ORDER BY received_at ASC
+            LIMIT ?
+            """,
+            (now_val, int(limit)),
+        ).fetchall()
+        return [dict(r) for r in rows]

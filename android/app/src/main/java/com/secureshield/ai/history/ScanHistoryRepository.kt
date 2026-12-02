@@ -36,6 +36,9 @@ class ScanHistoryRepository(
     suspend fun deleteAll(): Boolean =
         withContext(dispatcher) { runCatching { store.deleteAll(); true }.getOrDefault(false) }
 
+    suspend fun deleteDemoRecords(): Int =
+        withContext(dispatcher) { runCatching { store.deleteDemoRecords() }.getOrDefault(0) }
+
     suspend fun updateFeedbackState(scanId: String, feedbackState: String): Boolean =
         withContext(dispatcher) {
             if (feedbackState !in FEEDBACK_STATES) return@withContext false
@@ -61,6 +64,7 @@ interface ScanHistoryStore {
     fun getById(scanId: String): ScanHistoryRecord?
     fun delete(scanId: String): Boolean
     fun deleteAll()
+    fun deleteDemoRecords(): Int = 0
     fun updateFeedbackState(scanId: String, feedbackState: String): Boolean
     fun getStats(): ScanHistoryStats = ScanHistoryStats(0, 0)
     fun close() = Unit
@@ -72,6 +76,7 @@ private class AndroidScanHistoryStore(private val database: ScanHistoryDatabase)
     override fun getById(scanId: String) = database.getById(scanId)
     override fun delete(scanId: String) = database.delete(scanId)
     override fun deleteAll() { database.deleteAll() }
+    override fun deleteDemoRecords() = database.deleteDemoRecords()
     override fun updateFeedbackState(scanId: String, feedbackState: String) = database.updateFeedbackState(scanId, feedbackState)
     override fun getStats(): ScanHistoryStats = database.getStats()
     override fun close() = database.close()

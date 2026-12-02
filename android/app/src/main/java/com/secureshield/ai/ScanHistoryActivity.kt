@@ -135,25 +135,20 @@ class ScanHistoryActivity : AppCompatActivity() {
     }
 
     private fun showDetails(record: ScanHistoryRecord) {
+        val sourceLabel = if (record.sourceType == "gmail") "Gmail inbox" else record.sourceType
+        val conciseReasons = record.reasons.distinct().take(3)
         val details = buildString {
             appendLine("Classification: ${record.classification}")
             appendLine("Risk score: ${formatNumber(record.riskScore)} / 100")
-            appendLine("Confidence: ${formatPercent(record.confidence)}")
-            appendLine("Source: ${record.sourceType}")
+            appendLine("Source: $sourceLabel")
             appendLine("Scanned: ${formatTimestamp(record.timestampMillis)}")
-            appendLine("Feedback: ${record.feedbackState ?: "Not submitted locally"}")
             appendLine()
-            appendLine("Reasons:")
-            if (record.reasons.isEmpty()) appendLine("None") else record.reasons.forEach { appendLine("• $it") }
+            appendLine("Why was this flagged?")
+            if (conciseReasons.isEmpty()) appendLine("No specific threat indicators triggered.")
+            else conciseReasons.forEach { appendLine("• $it") }
             appendLine()
             appendLine("Recommended action:")
-            appendLine(record.recommendedAction.ifBlank { "None" })
-            appendLine()
-            appendLine("Flags:")
-            appendLine(record.flags.takeIf(List<String>::isNotEmpty)?.joinToString() ?: "None")
-            appendLine()
-            appendLine("Evidence keys:")
-            appendLine(record.evidenceKeys.takeIf(List<String>::isNotEmpty)?.joinToString() ?: "None")
+            appendLine(record.recommendedAction.ifBlank { "No specific action required." })
         }
         AlertDialog.Builder(this)
             .setTitle("${record.classification} scan")
