@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     # Threat Intelligence external API keys
     GOOGLE_SAFE_BROWSING_API_KEY: str | None = None
     VIRUSTOTAL_API_KEY: str | None = None
+    ABUSEIPDB_API_KEY: str | None = None
+    ALIENVAULT_OTX_API_KEY: str | None = None
+
+    # External threat intelligence timeout
+    EXTERNAL_INTEL_TIMEOUT_SECONDS: float = 4.0
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

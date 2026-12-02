@@ -45,7 +45,11 @@ class ExplainabilityEngine:
         "urlhaus_malicious": "URLhaus threat intelligence confirmed this URL distributes active malware.",
         "openphish_phishing": "OpenPhish threat intelligence confirmed this site is an active phishing portal.",
         "malwarebazaar_verified": "The binary hash matches verified malware in the global MalwareBazaar registry.",
-        "whitelisted_trusted_domain": "The domain is verified on global top trusted website whitelists."
+        "whitelisted_trusted_domain": "The domain is verified on global top trusted website whitelists.",
+        "abuseipdb_malicious": "AbuseIPDB reports a high abuse confidence score for this IP address.",
+        "abuseipdb_suspicious": "AbuseIPDB reports moderate suspicious activity for this IP address.",
+        "otx_malicious": "AlienVault OTX threat intelligence pulses link this indicator to active threats.",
+        "otx_suspicious": "AlienVault OTX references this indicator in community threat pulses."
     }
 
 
