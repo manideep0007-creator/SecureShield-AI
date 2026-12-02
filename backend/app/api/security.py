@@ -1,4 +1,5 @@
 import ipaddress
+import hashlib
 import logging
 import math
 import os
@@ -424,7 +425,9 @@ class SecurityAndRateLimitMiddleware(BaseHTTPMiddleware):
                     headers={"Retry-After": str(ip_retry_after)},
                 )
 
-            base_identity = f"usr:{user['user_id']}" if user else f"key:{api_key}"
+            # Do not persist or expose the raw API key in Redis/SQLite limiter keys.
+            key_fingerprint = hashlib.sha256(api_key.encode("utf-8")).hexdigest() if api_key else ""
+            base_identity = f"usr:{user['user_id']}" if user else f"keyhash:{key_fingerprint}"
             identity_key = f"net_{base_identity}" if is_network_sync else base_identity
             id_allowed, id_retry_after = active_limiter.check_and_record(identity_key, now=now)
             if not id_allowed:

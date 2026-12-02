@@ -3,7 +3,7 @@ import os
 import sys
 import time
 from typing import Optional, Tuple
-from fastapi import APIRouter, HTTPException, Header, Depends
+from fastapi import APIRouter, HTTPException, Header, Depends, Query
 import httpx
 
 from app.config.config import settings
@@ -274,7 +274,10 @@ def logout(token: Optional[str] = Depends(extract_token)):
 
 
 @auth_router.get("/user/scans")
-def get_current_user_scans(token: Optional[str] = Depends(extract_token), limit: int = 50):
+def get_current_user_scans(
+    token: Optional[str] = Depends(extract_token),
+    limit: int = Query(default=50, ge=1, le=200),
+):
     """
     Fetch scan history belonging strictly to currently authenticated user.
     Never trusts client-supplied user_id: uses session token ownership exclusively.
@@ -318,7 +321,10 @@ def update_current_user_setting(payload: dict, token: Optional[str] = Depends(ex
 
 
 @auth_router.get("/user/telemetry")
-def get_current_user_telemetry(token: Optional[str] = Depends(extract_token), limit: int = 50):
+def get_current_user_telemetry(
+    token: Optional[str] = Depends(extract_token),
+    limit: int = Query(default=50, ge=1, le=200),
+):
     """Fetch telemetry events belonging strictly to currently authenticated user."""
     if not token:
         raise HTTPException(status_code=401, detail="Authentication token required.")

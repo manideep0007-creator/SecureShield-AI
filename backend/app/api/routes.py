@@ -153,20 +153,20 @@ async def api_scan(payload: ScanInput, request: Request):
         )
         scan_response = UnifiedScanResponse.from_results(results, profile=profile)
 
-        # Store scan record in user's isolated database if authenticated
+        # Persist only non-content summary fields. Scan inputs and engine evidence may
+        # contain secrets, personal data, or private URLs, so they must not reach disk.
         if authenticated_user:
             try:
                 from app.database.auth_db import save_user_scan
-                target = payload.url or payload.file_name or (payload.text[:100] if payload.text else "unknown")
                 scan_type = "url" if payload.url else ("file" if payload.file_bytes else "message")
                 save_user_scan(
                     user_id=authenticated_user["user_id"],
                     scan_id=scan_response.scan_id,
                     scan_type=scan_type,
-                    target=target,
+                    target=f"{scan_type.title()} scan",
                     threat_level=scan_response.classification,
                     threat_score=scan_response.risk_score,
-                    details_json=scan_response.model_dump_json() if hasattr(scan_response, "model_dump_json") else "{}"
+                    details_json="{}",
                 )
             except Exception as storage_exc:
                 logger.warning("Could not persist scan to user-isolated database: %s", storage_exc)
@@ -175,4 +175,5 @@ async def api_scan(payload: ScanInput, request: Request):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Internal scanning error: {str(e)}")
+        logger.exception("Unexpected internal scanning error")
+        raise HTTPException(status_code=500, detail="Internal scanning error.") from e
