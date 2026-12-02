@@ -4,6 +4,6 @@
     <solid android:color="@color/glass_surface" />
     <stroke
         android:width="1dp"
-        android:color="@color/glass_stroke" />
+        android:color="@color/glass_stroke_subtle" />
     <corners android:radius="24dp" />
 </shape>

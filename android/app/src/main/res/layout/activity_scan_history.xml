@@ -43,7 +43,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Encrypted SQLite • Zero Cloud Leak"
+                android:text="Saved on this device • Remove anytime"
                 android:textColor="@color/text_muted"
                 android:textSize="10sp" />
         </LinearLayout>
@@ -73,7 +73,7 @@
             android:background="@drawable/bg_telemetry_pill"
             android:padding="8dp"
             android:gravity="center"
-            android:text="42 EVENTS"
+            android:text="RECENT SCANS"
             android:textSize="10sp"
             android:textColor="@color/text_secondary"
             android:fontFamily="monospace"
@@ -86,7 +86,7 @@
             android:background="@drawable/bg_telemetry_pill"
             android:padding="8dp"
             android:gravity="center"
-            android:text="AES-256 CIPHER"
+            android:text="LOCAL ONLY"
             android:textSize="10sp"
             android:textColor="@color/threat_safe"
             android:fontFamily="monospace"
@@ -140,7 +140,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Autonomous Guard Active"
+                android:text="Your scan history"
                     android:textSize="13sp"
                     android:textStyle="bold"
                     android:textColor="@color/text_primary" />
@@ -148,7 +148,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Real-time heuristics • Intercept engine v4.9"
+                android:text="Stored locally on this device"
                     android:textSize="10sp"
                     android:textColor="@color/text_muted" />
             </LinearLayout>
@@ -157,7 +157,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_status_pill_active"
-                android:text="LIVE"
+                android:text="LOCAL"
                 android:textSize="10sp"
                 android:textStyle="bold"
                 android:textColor="@color/threat_safe"

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stitch Dark Mode Surfaces -->
+    <color name="bg_dark">#0B0F14</color>
+    <color name="bg_dark_card">#121821</color>
+    <color name="bg_dark_card_elevated">#18202B</color>
+    <color name="bg_dark_card_stroke">#1E2631</color>
+    <color name="bg_dark_card_highlight">#18202B</color>
+
+    <!-- Primary Accent (Calm Teal) -->
+    <color name="calm_teal">#2DD4BF</color>
+    <color name="on_calm_teal">#00201C</color>
+    <color name="cyber_cyan">#2DD4BF</color>
+    <color name="cyber_blue">#003731</color>
+    <color name="cyber_blue_light">#62FAE3</color>
+    <color name="cyber_glow">#262DD4BF</color>
+
+    <!-- Threat Levels (Dark) -->
+    <color name="threat_safe">#68FCBF</color>
+    <color name="threat_safe_accent">#34D399</color>
+    <color name="threat_safe_bg">#003825</color>
+    <color name="threat_safe_glow">#2434D399</color>
+
+    <color name="threat_warning">#FFDF9F</color>
+    <color name="threat_warning_accent">#FBBF24</color>
+    <color name="threat_warning_bg">#402D00</color>
+    <color name="threat_warning_glow">#24FBBF24</color>
+
+    <color name="threat_critical">#FFDAD8</color>
+    <color name="threat_critical_accent">#F87171</color>
+    <color name="threat_critical_bg">#670211</color>
+    <color name="threat_critical_glow">#24F87171</color>
+
+    <color name="threat_neutral">#9CA3AF</color>
+    <color name="threat_neutral_bg">#18202B</color>
+
+    <color name="risk_low">#34D399</color>
+    <color name="risk_medium">#FBBF24</color>
+    <color name="risk_high">#F87171</color>
+
+    <!-- Typography (Dark) -->
+    <color name="text_primary">#F3F6FA</color>
+    <color name="text_secondary">#9CA3AF</color>
+    <color name="text_muted">#9CA3AF</color>
+    <color name="text_on_accent">#00201C</color>
+
+    <!-- Action Accent -->
+    <color name="btn_gmail_red">#F87171</color>
+    <color name="btn_gmail_red_pressed">#EF4444</color>
+
+    <!-- Surface & Outline Tokens (Dark) -->
+    <color name="glass_surface">#121821</color>
+    <color name="glass_surface_elevated">#18202B</color>
+    <color name="glass_subcard">#18202B</color>
+    <color name="glass_stroke">#2A3340</color>
+    <color name="glass_stroke_subtle">#1E2631</color>
+    <color name="glass_stroke_highlight">#2A3340</color>
+    <color name="glass_pill_bg">#003731</color>
+    <color name="glass_pill_stroke">#2A3340</color>
+    <color name="ambient_glow_cyan">#00000000</color>
+    <color name="ambient_glow_emerald">#00000000</color>
+    <color name="ambient_glow_crimson">#00000000</color>
+    <color name="ambient_glow_amber">#00000000</color>
+    <color name="glass_threat_surface">#18202B</color>
+    <color name="glass_threat_stroke">#670211</color>
+    <color name="glass_surface_container">#121821</color>
+    <color name="glass_surface_container_high">#18202B</color>
+    <color name="glass_surface_container_highest">#1E2631</color>
+    <color name="tertiary_light">#003731</color>
+    <color name="tertiary_dim">#62FAE3</color>
+    <color name="tertiary_container_cyber">#003731</color>
+    <color name="secondary_container_cyber">#402D00</color>
+</resources>

@@ -1,67 +1,73 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Backgrounds & Surfaces (AMOLED Dark) -->
-    <color name="bg_dark">#080C14</color>
-    <color name="bg_dark_card">#0F172A</color>
-    <color name="bg_dark_card_elevated">#1E293B</color>
-    <color name="bg_dark_card_stroke">#1E2D48</color>
-    <color name="bg_dark_card_highlight">#1E293B</color>
+    <!-- Stitch Light Mode Surfaces -->
+    <color name="bg_dark">#F7F8FA</color>
+    <color name="bg_dark_card">#FFFFFF</color>
+    <color name="bg_dark_card_elevated">#EEF1F5</color>
+    <color name="bg_dark_card_stroke">#E4E7EC</color>
+    <color name="bg_dark_card_highlight">#EEF1F5</color>
 
-    <!-- Cyber Security Accents -->
-    <color name="cyber_cyan">#00E5FF</color>
-    <color name="cyber_blue">#0284C7</color>
-    <color name="cyber_blue_light">#38BDF8</color>
-    <color name="cyber_glow">#1A00E5FF</color>
+    <!-- Primary Accent (Calm Teal) -->
+    <color name="calm_teal">#2DD4BF</color>
+    <color name="on_calm_teal">#00201C</color>
+    <color name="cyber_cyan">#2DD4BF</color>
+    <color name="cyber_blue">#003731</color>
+    <color name="cyber_blue_light">#2DD4BF</color>
+    <color name="cyber_glow">#242DD4BF</color>
 
-    <!-- Threat Levels -->
-    <color name="threat_safe">#10B981</color>
-    <color name="threat_safe_bg">#152D24</color>
-    <color name="threat_safe_glow">#3310B981</color>
+    <!-- Threat Levels (Light) -->
+    <color name="threat_safe">#002114</color>
+    <color name="threat_safe_accent">#34D399</color>
+    <color name="threat_safe_bg">#BEFFDC</color>
+    <color name="threat_safe_glow">#2434D399</color>
 
-    <color name="threat_warning">#F59E0B</color>
-    <color name="threat_warning_bg">#2D2315</color>
-    <color name="threat_warning_glow">#33F59E0B</color>
+    <color name="threat_warning">#261A00</color>
+    <color name="threat_warning_accent">#FBBF24</color>
+    <color name="threat_warning_bg">#FFEFD4</color>
+    <color name="threat_warning_glow">#24FBBF24</color>
 
-    <color name="threat_critical">#EF4444</color>
-    <color name="threat_critical_bg">#2D1518</color>
-    <color name="threat_critical_glow">#33EF4444</color>
+    <color name="threat_critical">#410006</color>
+    <color name="threat_critical_accent">#F87171</color>
+    <color name="threat_critical_bg">#FFEDEB</color>
+    <color name="threat_critical_glow">#24F87171</color>
 
-    <color name="threat_neutral">#64748B</color>
-    <color name="threat_neutral_bg">#1E293B</color>
+    <color name="threat_neutral">#475467</color>
+    <color name="threat_neutral_bg">#EEF1F5</color>
 
-    <color name="risk_low">#10B981</color>
-    <color name="risk_medium">#F59E0B</color>
-    <color name="risk_high">#EF4444</color>
+    <color name="risk_low">#34D399</color>
+    <color name="risk_medium">#FBBF24</color>
+    <color name="risk_high">#F87171</color>
 
-    <!-- Typography -->
-    <color name="text_primary">#FFFFFF</color>
-    <color name="text_secondary">#94A3B8</color>
-    <color name="text_muted">#64748B</color>
+    <!-- Typography (Light) -->
+    <color name="text_primary">#101828</color>
+    <color name="text_secondary">#475467</color>
+    <color name="text_muted">#667085</color>
+    <color name="text_on_accent">#00201C</color>
 
-    <!-- Primary Accent Button -->
-    <color name="btn_gmail_red">#DC2626</color>
-    <color name="btn_gmail_red_pressed">#B91C1C</color>
+    <!-- Action Accent -->
+    <color name="btn_gmail_red">#F87171</color>
+    <color name="btn_gmail_red_pressed">#EF4444</color>
 
-    <!-- Apple Music Liquid Glass Theme Tokens -->
-    <color name="glass_surface">#B30E1726</color>
-    <color name="glass_surface_elevated">#CC142136</color>
-    <color name="glass_subcard">#7319263D</color>
-    <color name="glass_stroke">#3300E5FF</color>
-    <color name="glass_stroke_subtle">#26334D</color>
-    <color name="glass_stroke_highlight">#33FFFFFF</color>
-    <color name="glass_pill_bg">#4D0B1220</color>
-    <color name="glass_pill_stroke">#4000E5FF</color>
-    <color name="ambient_glow_cyan">#2600E5FF</color>
-    <color name="ambient_glow_emerald">#2610B981</color>
-    <color name="ambient_glow_crimson">#26EF4444</color>
-    <color name="ambient_glow_amber">#26F59E0B</color>
-    <color name="glass_threat_surface">#26EF4444</color>
-    <color name="glass_threat_stroke">#4DEF4444</color>
-    <color name="glass_surface_container">#D91C2028</color>
-    <color name="glass_surface_container_high">#D9262A33</color>
-    <color name="glass_surface_container_highest">#D931353E</color>
-    <color name="tertiary_light">#A8FFD2</color>
-    <color name="tertiary_dim">#4EDEA3</color>
-    <color name="tertiary_container_cyber">#5BE9AD</color>
-    <color name="secondary_container_cyber">#EE9800</color>
+    <!-- Surface & Outline Tokens (Light) -->
+    <color name="glass_surface">#FFFFFF</color>
+    <color name="glass_surface_elevated">#FFFFFF</color>
+    <color name="glass_subcard">#EEF1F5</color>
+    <color name="glass_stroke">#D0D5DD</color>
+    <color name="glass_stroke_subtle">#E4E7EC</color>
+    <color name="glass_stroke_highlight">#FFFFFF</color>
+    <color name="glass_pill_bg">#B5FFF1</color>
+    <color name="glass_pill_stroke">#D0D5DD</color>
+    <color name="ambient_glow_cyan">#00000000</color>
+    <color name="ambient_glow_emerald">#00000000</color>
+    <color name="ambient_glow_crimson">#00000000</color>
+    <color name="ambient_glow_amber">#00000000</color>
+    <color name="glass_threat_surface">#FFEDEB</color>
+    <color name="glass_threat_stroke">#FECACA</color>
+    <color name="glass_surface_container">#FFFFFF</color>
+    <color name="glass_surface_container_high">#EEF1F5</color>
+    <color name="glass_surface_container_highest">#E4E7EC</color>
+    <color name="tertiary_light">#B5FFF1</color>
+    <color name="tertiary_dim">#003731</color>
+    <color name="tertiary_container_cyber">#B5FFF1</color>
+    <color name="secondary_container_cyber">#FFEFD4</color>
 </resources>

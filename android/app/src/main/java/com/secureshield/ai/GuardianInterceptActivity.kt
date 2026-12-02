@@ -11,10 +11,10 @@ class GuardianInterceptActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_guardian_intercept)
 
-        val targetUrl = intent?.getStringExtra("target_url") ?: "http://192.168.1.1@secure-login-verify.xyz/account"
-        val classification = intent?.getStringExtra("classification") ?: "Phishing & Credential Theft"
-        val score = intent?.getIntExtra("score", 88) ?: 88
-        val sourceApp = intent?.getStringExtra("source_app") ?: "Active App"
+        val targetUrl = intent?.getStringExtra("target_url") ?: "Unknown link"
+        val classification = intent?.getStringExtra("classification") ?: "Suspicious"
+        val score = intent?.getIntExtra("score", 0) ?: 0
+        val sourceApp = intent?.getStringExtra("source_app") ?: "this app"
 
         val threatLabel = when {
             classification.contains("Malware", ignoreCase = true) -> "Malicious link"

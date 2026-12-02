@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#E6080C14">
+    android:background="#E6F4F7F5">
 
     <!-- Ambient Crimson Reactor Radial Glow Orb -->
     <View
@@ -75,7 +75,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="0.02s LATENCY"
+                        android:text="THREAT DETECTED"
                         android:textSize="10sp"
                         android:fontFamily="monospace"
                         android:textColor="@color/threat_critical" />
@@ -86,7 +86,7 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                app:cardBackgroundColor="#F2160A0F"
+                app:cardBackgroundColor="#FFFFF4F2"
                 app:strokeColor="@color/threat_critical"
                 app:strokeWidth="1.5dp"
                 app:cardCornerRadius="28dp"
@@ -178,7 +178,7 @@
                         android:id="@+id/text_hud_subtitle"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Zero-Day Credential Harvester Neutralized"
+                        android:text="Review this link before opening"
                         android:textSize="14sp"
                         android:textStyle="bold"
                         android:textColor="@color/text_primary"
@@ -188,7 +188,7 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="SecureShield AI hardware-enclave barrier prevented runtime keystroke exfiltration and token dump."
+                        android:text="SecureShield found signals associated with unsafe websites. Review the scan evidence below."
                         android:textSize="11.5sp"
                         android:textColor="@color/text_secondary"
                         android:gravity="center"
@@ -242,7 +242,7 @@
                             android:textColor="@color/cyber_cyan"
                             android:fontFamily="monospace"
                             android:lineSpacingExtra="2dp"
-                            android:background="#26080C14"
+                            android:background="#26B42318"
                             android:padding="8dp" />
 
                         <TextView
@@ -368,7 +368,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Zero-Day in-memory hook attempted hijacking active system clipboard tokens. Session terminated inside isolated hypervisor sandbox #KVM-08."
+                            android:text="This warning is based on the scan result for this link. Do not continue if you do not trust its source."
                             android:textSize="11sp"
                             android:textColor="@color/text_primary"
                             android:lineSpacingExtra="1dp" />
@@ -379,7 +379,7 @@
                         android:id="@+id/btn_hud_keep_safe"
                         android:layout_width="match_parent"
                         android:layout_height="52dp"
-                        android:text="DISCARD &amp; CLOSE SESSION"
+                        android:text="GO BACK TO SAFETY"
                         android:textStyle="bold"
                         android:textSize="13sp"
                         android:textColor="#FFFFFF"
@@ -395,7 +395,7 @@
                         style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="PROCEED WITH MALICIOUS HOST (UNSAFE)"
+                        android:text="CONTINUE ANYWAY"
                         android:textColor="@color/text_muted"
                         android:textSize="11.5sp"
                         android:letterSpacing="0.04" />
@@ -404,7 +404,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="🔒 SECURE ENCLAVE HARDWARE INTERCEPT • ENCRYPTED LOG #8841F9"
+                        android:text="SecureShield blocked this link. Review the risk details before continuing."
                         android:textSize="9sp"
                         android:textColor="@color/text_muted"
                         android:fontFamily="monospace"

@@ -4,7 +4,7 @@
     <gradient
         android:type="radial"
         android:gradientRadius="180dp"
-        android:startColor="#33F59E0B"
-        android:centerColor="#0DF59E0B"
+        android:startColor="#14946000"
+        android:centerColor="#08946000"
         android:endColor="#00000000" />
 </shape>

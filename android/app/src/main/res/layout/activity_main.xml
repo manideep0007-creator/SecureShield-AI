@@ -74,7 +74,7 @@
                             android:id="@+id/text_sys_status"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="SYS ONLINE // CLOUD AI SYNCED"
+                            android:text="CHECKING PROTECTION STATUS"
                             android:textSize="9sp"
                             android:textStyle="bold"
                             android:textColor="@color/threat_safe"
@@ -165,7 +165,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="NEURAL SENTINEL v4.2"
+                                    android:text="SECURITY OVERVIEW"
                                     android:textSize="9.5sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/text_muted"
@@ -175,7 +175,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Proactive Defense"
+                                    android:text="Protection status"
                                     android:textSize="17sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/cyber_cyan"
@@ -200,7 +200,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="0ms LATENCY"
+                                    android:text="PROTECTION STATUS"
                                     android:textSize="9.5sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/threat_safe"
@@ -214,9 +214,9 @@
                             android:id="@+id/layout_hero_section"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginBottom="12dp"
+                            android:layout_marginBottom="16dp"
                             app:cardBackgroundColor="@color/glass_surface"
-                            app:strokeColor="@color/glass_stroke"
+                            app:strokeColor="@color/glass_stroke_subtle"
                             app:strokeWidth="1dp"
                             app:cardCornerRadius="24dp"
                             app:cardElevation="0dp">
@@ -273,21 +273,21 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Neural Defense Shield"
-                                    android:textSize="18sp"
+                                    android:text="You're protected"
+                                    android:textSize="22sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/text_primary"
-                                    android:layout_marginTop="8dp" />
+                                    android:layout_marginTop="10dp" />
 
                                 <TextView
                                     android:id="@+id/text_hero_subtitle"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Real-time AI telemetry monitors active apps, clipboard, and raw network sockets."
-                                    android:textSize="11.5sp"
+                                    android:text="No threats found today"
+                                    android:textSize="13sp"
                                     android:textColor="@color/text_secondary"
                                     android:gravity="center"
-                                    android:layout_marginTop="3dp" />
+                                    android:layout_marginTop="4dp" />
 
                                 <!-- Quick Telemetry Metrics Strip (Apple Music Glass Pills) -->
                                 <LinearLayout
@@ -306,7 +306,7 @@
                                         android:paddingHorizontal="8dp"
                                         android:paddingVertical="7dp"
                                         android:gravity="center"
-                                        android:text="42 AUDITED"
+                                        android:text="SCANS: 0"
                                         android:textSize="10sp"
                                         android:textColor="@color/text_primary"
                                         android:fontFamily="monospace"
@@ -321,7 +321,7 @@
                                         android:paddingHorizontal="8dp"
                                         android:paddingVertical="7dp"
                                         android:gravity="center"
-                                        android:text="0ms DELAY"
+                                        android:text="THREATS: 0"
                                         android:textSize="10sp"
                                         android:textColor="@color/threat_safe"
                                         android:fontFamily="monospace"
@@ -336,7 +336,7 @@
                                         android:paddingHorizontal="8dp"
                                         android:paddingVertical="7dp"
                                         android:gravity="center"
-                                        android:text="AES-256 KEY"
+                                        android:text="CLOUD: CHECKING"
                                         android:textSize="10sp"
                                         android:textColor="@color/threat_warning"
                                         android:fontFamily="monospace" />
@@ -346,18 +346,18 @@
                                 <com.google.android.material.button.MaterialButton
                                     android:id="@+id/btn_deep_audit"
                                     android:layout_width="match_parent"
-                                    android:layout_height="48dp"
-                                    android:text="Run Deep Neural Audit"
+                                    android:layout_height="52dp"
+                                    android:text="Check something"
+                                    android:textAllCaps="false"
                                     android:textStyle="bold"
-                                    android:textSize="12.5sp"
-                                    android:textColor="#080C14"
+                                    android:textSize="15sp"
+                                    android:textColor="@color/text_on_accent"
                                     app:backgroundTint="@null"
                                     android:background="@drawable/bg_btn_primary_cyber"
                                     app:icon="@drawable/ic_guardian_radar"
-                                    app:iconTint="#080C14"
+                                    app:iconTint="@color/text_on_accent"
                                     app:iconGravity="textStart"
-                                    android:layout_marginTop="14dp"
-                                    android:letterSpacing="0.04" />
+                                    android:layout_marginTop="16dp" />
                             </LinearLayout>
                         </com.google.android.material.card.MaterialCardView>
 
@@ -375,7 +375,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="QUICK SECURITY ACTIONS"
+                            android:text="QUICK ACTIONS"
                             android:textSize="11sp"
                             android:textStyle="bold"
                             android:textColor="@color/text_muted"
@@ -495,7 +495,7 @@
                                     <TextView
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
-                                        android:text="Zero-day payload triage"
+                                        android:text="File safety checks"
                                         android:textSize="10.5sp"
                                         android:textColor="@color/text_muted"
                                         android:layout_marginTop="2dp" />
@@ -563,7 +563,7 @@
                                             android:id="@+id/text_universal_guard_desc"
                                             android:layout_width="wrap_content"
                                             android:layout_height="wrap_content"
-                                            android:text="Accessibility link interceptor telemetry"
+                                            android:text="Checks links in visible screen text"
                                             android:textSize="11.5sp"
                                             android:textColor="@color/text_secondary"
                                             android:layout_marginTop="2dp" />
@@ -765,7 +765,7 @@
                                             android:id="@+id/text_background_status"
                                             android:layout_width="wrap_content"
                                             android:layout_height="wrap_content"
-                                            android:text="WorkManager 15-minute polling active"
+                                    android:text="Checks new unread messages periodically"
                                             android:textSize="11.5sp"
                                             android:textColor="@color/text_secondary"
                                             android:layout_marginTop="2dp" />
@@ -939,7 +939,7 @@
                                     style="@style/Widget.Material3.Button.TextButton"
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:text="View 7-Engine Forensic Evidence →"
+                                    android:text="View scan details →"
                                     android:textColor="@color/cyber_cyan"
                                     android:textSize="12sp"
                                     android:layout_marginTop="6dp"
@@ -1029,7 +1029,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="INBOX SENTINEL"
+                                            android:text="GMAIL PROTECTION"
                                     android:textSize="16sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/text_primary" />
@@ -1037,7 +1037,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="TLS 1.3 ACTIVE GUARD"
+                                    android:text="PERIODIC SYNC"
                                     android:textSize="9.5sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/cyber_cyan"
@@ -1104,7 +1104,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="AUDITED"
+                                    android:text="SCANNED"
                                     android:textSize="9.5sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/text_muted"
@@ -1143,7 +1143,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="BLOCKED"
+                                    android:text="THREATS"
                                     android:textSize="9.5sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/threat_safe"
@@ -1163,7 +1163,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Clean Triage"
+                                    android:text="Flagged scans"
                                     android:textSize="10sp"
                                     android:textColor="@color/threat_safe"
                                     android:layout_marginTop="2dp" />
@@ -1181,7 +1181,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="INTEGRITY"
+                                    android:text="STORAGE"
                                     android:textSize="9.5sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/threat_safe"
@@ -1192,7 +1192,7 @@
                                     android:id="@+id/text_inbox_stored_count"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="100%"
+                                    android:text="LOCAL"
                                     android:textSize="20sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/threat_safe"
@@ -1201,7 +1201,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="0 Zero-Day"
+                                    android:text="On this device"
                                     android:textSize="10sp"
                                     android:textColor="@color/threat_safe"
                                     android:layout_marginTop="2dp" />
@@ -1259,7 +1259,7 @@
                                             android:id="@+id/text_inbox_account"
                                             android:layout_width="wrap_content"
                                             android:layout_height="wrap_content"
-                                            android:text="operator@secureshield.ai"
+                                            android:text="No Gmail account connected"
                                             android:textSize="14sp"
                                             android:textStyle="bold"
                                             android:textColor="@color/text_primary"
@@ -1268,7 +1268,7 @@
                                         <TextView
                                             android:layout_width="wrap_content"
                                             android:layout_height="wrap_content"
-                                            android:text="OAuth 2.0 Synced • TLS 1.3 Pipe"
+                                            android:text="Gmail access uses OAuth"
                                             android:textSize="10.5sp"
                                             android:textColor="@color/text_secondary"
                                             android:fontFamily="monospace"
@@ -1296,7 +1296,7 @@
                                         android:layout_width="0dp"
                                         android:layout_height="wrap_content"
                                         android:layout_weight="1"
-                                        android:text="Auto-sweep: 3m ago"
+                                        android:text="Email scans appear below"
                                         android:textSize="10sp"
                                         android:textColor="@color/text_muted"
                                         android:fontFamily="monospace" />
@@ -1304,7 +1304,7 @@
                                     <TextView
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
-                                        android:text="Local Sandbox Active"
+                                        android:text="History stored on device"
                                         android:textSize="10sp"
                                         android:textColor="@color/threat_safe"
                                         android:fontFamily="monospace" />
@@ -1325,7 +1325,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="LIVE EMAIL AUDIT STREAM"
+                                android:text="EMAIL SCANNING"
                                 android:textSize="10.5sp"
                                 android:textStyle="bold"
                                 android:textColor="@color/text_muted"
@@ -1374,7 +1374,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Stream Inboxes Secured"
+                                    android:text="No email scans yet"
                                     android:textSize="14sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/text_primary" />
@@ -1382,7 +1382,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="No spoofed domains, phishing lures, or credential harvesters detected."
+                                    android:text="Scanned email results will appear here."
                                     android:textSize="11sp"
                                     android:textColor="@color/text_secondary"
                                     android:gravity="center"
@@ -1404,14 +1404,14 @@
                             android:id="@+id/btn_inbox_card_scan_demo"
                             android:layout_width="match_parent"
                             android:layout_height="52dp"
-                            android:text="DEEP HEURISTIC SCAN (142 EMAILS)"
+                            android:text="TRY A SAMPLE EMAIL SCAN"
                             android:textStyle="bold"
                             android:textSize="13sp"
-                            android:textColor="#080C14"
+                            android:textColor="@color/text_on_accent"
                             android:background="@drawable/bg_btn_primary_cyber"
                             app:backgroundTint="@null"
                             app:icon="@drawable/ic_guardian_radar"
-                            app:iconTint="#080C14"
+                            app:iconTint="@color/text_on_accent"
                             app:iconGravity="textStart"
                             android:letterSpacing="0.04" />
                     </LinearLayout>
@@ -1466,7 +1466,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Audit Dossier &amp; Logs"
+                                    android:text="Scan history"
                                     android:textSize="19sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/text_primary" />
@@ -1474,7 +1474,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="SecureShield AI • Threat Intelligence Enclave"
+                                    android:text="Review results from recent scans"
                                     android:textSize="11sp"
                                     android:textColor="@color/text_muted" />
                             </LinearLayout>
@@ -1512,7 +1512,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="Search incident hash, domain, or IP..."
+                                android:text="Recent scans"
                                 android:textSize="12sp"
                                 android:textColor="@color/text_muted" />
                         </LinearLayout>
@@ -1546,7 +1546,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Zero Active Security Incidents"
+                                    android:text="No scans yet"
                                     android:textSize="15sp"
                                     android:textStyle="bold"
                                     android:textColor="@color/text_primary" />
@@ -1555,7 +1555,7 @@
                                     android:id="@+id/text_history_empty"
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Your forensic audit log is pristine. Quarantined URLs, intercepted lures, and deep audit events will appear here in real time."
+                                    android:text="Links, files, and email scans you run will appear here."
                                     android:textSize="11.5sp"
                                     android:textColor="@color/text_secondary"
                                     android:gravity="center"
@@ -1567,7 +1567,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="PREVIOUS INCIDENT AUDITS"
+                            android:text="RECENT SCANS"
                             android:textSize="11sp"
                             android:textStyle="bold"
                             android:textColor="@color/text_muted"
@@ -1766,7 +1766,7 @@
                                     <TextView
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
-                                        android:text="RSA-4096"
+                                        android:text="Per-user database"
                                         android:textSize="10sp"
                                         android:textColor="@color/cyber_cyan"
                                         android:fontFamily="monospace" />
@@ -1960,7 +1960,7 @@
                                         <TextView
                                             android:layout_width="wrap_content"
                                             android:layout_height="wrap_content"
-                                            android:text="Instant alerts for critical zero-day threats"
+                                            android:text="Alerts for high-risk scan results"
                                             android:textSize="11sp"
                                             android:textColor="@color/text_secondary" />
                                     </LinearLayout>
@@ -2045,7 +2045,7 @@
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
                                         android:background="@drawable/bg_status_pill_online"
-                                        android:text="Online (24ms)"
+                                        android:text="CONFIGURED"
                                         android:textSize="9.5sp"
                                         android:textColor="@color/threat_safe"
                                         android:paddingHorizontal="8dp"
@@ -2104,7 +2104,7 @@
                                         <TextView
                                             android:layout_width="wrap_content"
                                             android:layout_height="wrap_content"
-                                            android:text="Local Vault Integrity"
+                                            android:text="On-device scan history"
                                             android:textSize="13.5sp"
                                             android:textStyle="bold"
                                             android:textColor="@color/text_primary" />
@@ -2112,7 +2112,7 @@
                                         <TextView
                                             android:layout_width="wrap_content"
                                             android:layout_height="wrap_content"
-                                            android:text="AES-256 Hardware Encrypted"
+                                            android:text="Stored on this device"
                                             android:textSize="10.5sp"
                                             android:textColor="@color/text_secondary" />
                                     </LinearLayout>
@@ -2121,7 +2121,7 @@
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
                                         android:background="@drawable/bg_status_pill_online"
-                                        android:text="100% HEALTHY"
+                                        android:text="LOCAL ONLY"
                                         android:textSize="9.5sp"
                                         android:textStyle="bold"
                                         android:textColor="@color/threat_safe"
@@ -2140,7 +2140,7 @@
                                 <TextView
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:text="Zero-Knowledge Commitment: Strict device-bound cryptographic isolation. Zero telemetry data is ever sold or transmitted."
+                                    android:text="Scans are sent to the configured backend for analysis. Redacted history stays on this device and can be deleted anytime."
                                     android:textSize="10.5sp"
                                     android:textColor="@color/text_muted" />
                             </LinearLayout>
@@ -2156,9 +2156,9 @@
             android:id="@+id/bottom_navigation"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@color/bg_dark"
-            app:itemIconTint="@color/text_secondary"
-            app:itemTextColor="@color/text_secondary"
+            android:background="@color/glass_surface"
+            app:itemIconTint="@color/bottom_nav_item_color"
+            app:itemTextColor="@color/bottom_nav_item_color"
             app:itemActiveIndicatorStyle="@style/Widget.Material3.BottomNavigationView.ActiveIndicator"
             app:menu="@menu/menu_bottom_nav" />
     </LinearLayout>
@@ -2217,7 +2217,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="NEXT-GEN MULTI-ENGINE CYBER DEFENSE"
+                android:text="LINKS • FILES • EMAIL PROTECTION"
                 android:textSize="11sp"
                 android:textStyle="bold"
                 android:textColor="@color/cyber_cyan"
@@ -2246,7 +2246,7 @@
                     android:id="@+id/splash_status_text"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="ARMING AEGIS CORE..."
+                    android:text="Loading SecureShield…"
                     android:textSize="11sp"
                     android:textStyle="bold"
                     android:textColor="@color/text_primary"

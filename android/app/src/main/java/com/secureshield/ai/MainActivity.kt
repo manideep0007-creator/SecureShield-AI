@@ -609,7 +609,7 @@ class MainActivity : AppCompatActivity() {
         if (account?.email != null) {
             accountText?.text = "Connected: ${account.email}"
         } else {
-            accountText?.text = "Zero-Knowledge In-Memory Audit"
+            accountText?.text = "No Gmail account connected"
         }
 
         lifecycleScope.launch {
@@ -627,8 +627,7 @@ class MainActivity : AppCompatActivity() {
                     if (threatCount > 0) R.color.threat_critical else R.color.threat_safe
                 )
             )
-            val integrityScore = if (auditedCount == 0) 100 else maxOf(0, 100 - (threatCount * 25))
-            findViewById<TextView>(R.id.text_inbox_stored_count)?.text = "$integrityScore%"
+            findViewById<TextView>(R.id.text_inbox_stored_count)?.text = "LOCAL"
 
             val streamContainer = findViewById<LinearLayout>(R.id.container_inbox_triaged_stream)
             val cleanCard = findViewById<View>(R.id.card_inbox_clean_status)
@@ -793,9 +792,9 @@ class MainActivity : AppCompatActivity() {
     private fun refreshTelemetryMetrics() {
         lifecycleScope.launch {
             val stats = scanHistoryRepository.getStats()
-            findViewById<TextView>(R.id.text_telemetry_audited)?.text = "${stats.totalScans} AUDITED"
+            findViewById<TextView>(R.id.text_telemetry_audited)?.text = "SCANS: ${stats.totalScans}"
             val threatsView = findViewById<TextView>(R.id.text_telemetry_threats)
-            threatsView?.text = "${stats.threatScans} ${if (stats.threatScans == 1) "THREAT" else "THREATS"}"
+            threatsView?.text = "THREATS: ${stats.threatScans}"
             threatsView?.setTextColor(
                 ContextCompat.getColor(
                     this@MainActivity,
@@ -1203,14 +1202,14 @@ class MainActivity : AppCompatActivity() {
                 val textTelemetryPing = findViewById<TextView>(R.id.text_telemetry_ping)
 
                 if (healthy) {
-                    textSysStatus?.text = "SYS ONLINE // CLOUD AI"
+                    textSysStatus?.text = "CLOUD SCANNING AVAILABLE"
                     viewSysDot?.setBackgroundResource(R.drawable.bg_badge_safe)
                     textTelemetryPing?.text = "${elapsed}ms PING"
                     textTelemetryPing?.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.cyber_cyan))
                 } else {
-                    textSysStatus?.text = "SYS ARMED // LOCAL SHIELD"
+                    textSysStatus?.text = "LOCAL PROTECTION ACTIVE"
                     viewSysDot?.setBackgroundResource(R.drawable.bg_badge_warning)
-                    textTelemetryPing?.text = "0ms LOCAL"
+                    textTelemetryPing?.text = "LOCAL MODE"
                     textTelemetryPing?.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.threat_safe))
                 }
             }
