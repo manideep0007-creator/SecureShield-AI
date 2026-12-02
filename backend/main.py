@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from app.api.routes import router
 from app.api.auth_routes import auth_router
+from app.api.gmail_push_routes import gmail_push_router, gmail_pubsub_router, process_pending_pubsub_retries
 from app.api.security import SecurityAndRateLimitMiddleware, init_rate_limiters
 from app.config.config import settings
 from app.intelligence.threat_feeds import threat_store
@@ -31,6 +32,26 @@ async def run_threat_feed_sync_loop(interval_seconds: float = 6 * 3600):
             break
         except Exception as exc:
             logger.warning("Background threat feed sync failed non-fatally: %s", exc)
+
+        try:
+            await asyncio.sleep(interval_seconds)
+        except asyncio.CancelledError:
+            break
+
+
+async def run_gmail_push_retry_loop(interval_seconds: float = 30.0):
+    """
+    Periodically claims and retries due PENDING / RETRY_REQUIRED Pub/Sub events
+    across restarts and transient FCM failures.
+    """
+    worker_id = f"pid-{os.getpid()}"
+    while True:
+        try:
+            await process_pending_pubsub_retries(worker_id=worker_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Gmail push retry cycle failed non-fatally: error_type=%s", type(exc).__name__)
 
         try:
             await asyncio.sleep(interval_seconds)
@@ -114,18 +135,22 @@ async def lifespan(app: FastAPI):
     # In automated tests, skip live external network sync unless explicitly enabled
     is_testing = "pytest" in sys.modules or os.getenv("PYTEST_CURRENT_TEST") is not None or os.getenv("TESTING") == "1"
     sync_task = None
+    gmail_retry_task = None
     if not is_testing or os.getenv("ENABLE_TEST_BACKGROUND_SYNC") == "1":
         sync_task = asyncio.create_task(run_threat_feed_sync_loop())
+    if settings.is_gmail_push_enabled() and (not is_testing or os.getenv("ENABLE_TEST_GMAIL_RETRY_LOOP") == "1"):
+        gmail_retry_task = asyncio.create_task(run_gmail_push_retry_loop())
 
     try:
         yield
     finally:
-        if sync_task and not sync_task.done():
-            sync_task.cancel()
-            try:
-                await sync_task
-            except asyncio.CancelledError:
-                pass
+        for bg_task in (sync_task, gmail_retry_task):
+            if bg_task and not bg_task.done():
+                bg_task.cancel()
+                try:
+                    await bg_task
+                except asyncio.CancelledError:
+                    pass
 
 
 app = FastAPI(title=settings.PROJECT_NAME, lifespan=lifespan)
@@ -134,6 +159,8 @@ app.add_middleware(SecurityAndRateLimitMiddleware)
 
 app.include_router(router, prefix="/api")
 app.include_router(auth_router)
+app.include_router(gmail_push_router)
+app.include_router(gmail_pubsub_router)
 
 
 @app.exception_handler(RequestValidationError)

@@ -81,7 +81,28 @@ object SmartNotificationManager {
         val isIncompleteScan = isFallback ||
             (scanResult.total_engines > 0 && scanResult.completed_engines < scanResult.total_engines)
 
-        // 1. SAFE or LOW RISK -> Strictly NO push notification
+        // 1. User-blocked domain (via Guardian Keep Safe) -> distinct warning, never mislabeled as confirmed phishing
+        val isUserBlocked = classification == "blocked" || flags.any { it == "user_blocked_domain" }
+        if (isUserBlocked) {
+            val topReason = scanResult.risk_assessment.reasons.firstOrNull()
+                ?: "Domain was previously blocked by you via Guardian Keep Safe."
+            val summary = if (score > 0f) {
+                "Blocked by your Guardian rule (Risk Score: ${score.toInt()}/100)"
+            } else {
+                "Blocked by your Guardian Keep Safe rule"
+            }
+            return NotificationDecision(
+                tier = NotificationTier.SECURITY_WARNING,
+                shouldPostNotification = true,
+                priority = NotificationCompat.PRIORITY_HIGH,
+                title = "🛡️ Blocked Domain Intercepted",
+                summary = summary,
+                detailReason = topReason,
+                isFallbackScan = isFallback
+            )
+        }
+
+        // 1b. SAFE or LOW RISK -> Strictly NO push notification
         // Never treat an incomplete/offline scan as proof that content is safe.
         if (classification == "safe" || score < 35.0f) {
             return NotificationDecision(
@@ -409,6 +430,100 @@ object SmartNotificationManager {
             }
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
+        }
+    }
+
+    private val GMAIL_THREAT_CLASSIFICATIONS = setOf("Suspicious", "Deceptive", "Phishing", "Malware")
+
+    /**
+     * Evaluates and posts a privacy-safe notification for genuine Gmail threats
+     * (Suspicious, Deceptive, Phishing, Malware). Safe or failed/unknown scans
+     * never trigger notifications, and duplicate message IDs are suppressed.
+     */
+    fun handleGmailScanVerdict(
+        context: Context,
+        scanResult: UnifiedScanResponse,
+        subject: String?,
+        messageId: String?
+    ): Boolean {
+        if (scanResult.status == "failed_scan" || scanResult.status == "local_heuristic_scan") {
+            return false
+        }
+        val matchedClass = GMAIL_THREAT_CLASSIFICATIONS.firstOrNull {
+            it.equals(scanResult.classification, ignoreCase = true)
+        } ?: return false
+
+        val dedupeTarget = messageId?.takeIf(String::isNotBlank) ?: scanResult.scan_id
+        val threatId = computeThreatFingerprint("gmail:$dedupeTarget", matchedClass)
+        val tier = if (matchedClass == "Phishing" || matchedClass == "Malware") {
+            NotificationTier.CRITICAL_ALERT
+        } else {
+            NotificationTier.SECURITY_WARNING
+        }
+
+        if (shouldSuppressNotification(context, threatId, tier)) {
+            return false
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
+
+        ensureNotificationChannel(context)
+
+        val safeSubject = subject
+            ?.let { com.secureshield.ai.history.ScanHistorySanitizer.sanitizeDisplayText(it) }
+            ?.takeIf(String::isNotBlank)
+            ?.take(60)
+            ?: "Suspicious email in your Gmail inbox"
+
+        val briefReason = scanResult.risk_assessment.reasons
+            .firstOrNull { it.isNotBlank() }
+            ?.let { com.secureshield.ai.history.ScanHistorySanitizer.sanitizeDisplayText(it) }
+            ?.take(120)
+            ?: "Suspicious indicators detected in this email."
+
+        val openResultIntent = Intent(context, com.secureshield.ai.ScanHistoryActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("scan_id", scanResult.scan_id)
+        }
+        val notificationId = threatId.hashCode()
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notificationId,
+            openResultIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val title = "${matchedClass.uppercase()} Email Detected"
+        val publicNotification = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("SecureShield AI Security Alert")
+            .setContentText("$matchedClass email detected. Open SecureShield AI to review.")
+            .build()
+
+        val builder = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle(title)
+            .setContentText(safeSubject)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$safeSubject\n$briefReason"))
+            .setContentIntent(pendingIntent)
+            .addAction(0, "Review Result", pendingIntent)
+            .setPriority(if (tier == NotificationTier.CRITICAL_ALERT) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicNotification)
+            .setAutoCancel(true)
+
+        return try {
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+            recordNotificationSent(context, threatId, tier)
+            true
+        } catch (_: SecurityException) {
+            false
         }
     }
 

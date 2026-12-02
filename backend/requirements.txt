@@ -13,3 +13,5 @@ opencv-python-headless
 easyocr
 numpy
 redis
+PyJWT
+cryptography

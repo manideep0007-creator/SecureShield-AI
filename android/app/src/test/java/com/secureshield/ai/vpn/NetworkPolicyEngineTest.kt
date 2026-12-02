@@ -133,5 +133,93 @@ class NetworkPolicyEngineTest {
         val p95Ms = latenciesNs[94] / 1_000_000.0
         assertTrue("Expected cached verdict p95 < 10ms, got ${p95Ms}ms", p95Ms < 10.0)
     }
+
+    @Test
+    fun cachedAllowAndUnknown_cannotOverrideNewerDiskBlock() {
+        val now = 1_000_000L
+        // 1. Seed RAM cache with ALLOW
+        cacheManager.putVerdict(
+            rawDomain = "override-allow.example.com",
+            verdict = ReputationVerdict.ALLOW,
+            riskScore = 0f,
+            source = "backend",
+            reason = "Previously clean",
+            nowMillis = now
+        )
+        assertEquals(PolicyAction.ALLOW, policyEngine.evaluateDomain("override-allow.example.com", now + 1000L).action)
+
+        // 2. Simulate GuardianInterceptActivity writing BLOCK directly to SQLite
+        store.put(
+            ReputationEntry(
+                domain = "override-allow.example.com",
+                verdict = ReputationVerdict.BLOCK,
+                riskScore = 90f,
+                source = "guardian_keep_safe",
+                reason = "Blocked by user",
+                updatedAtMillis = now + 2000L,
+                expiresAtMillis = now + 2000L + 24L * 60L * 60L * 1000L,
+                userAllowlisted = false
+            )
+        )
+        assertEquals(PolicyAction.BLOCK, policyEngine.evaluateDomain("override-allow.example.com", now + 3000L).action)
+
+        // 3. Seed RAM cache with UNKNOWN and verify newer BLOCK wins
+        cacheManager.putVerdict(
+            rawDomain = "override-unknown.example.com",
+            verdict = ReputationVerdict.UNKNOWN,
+            riskScore = 0f,
+            source = "local",
+            reason = "Unverified",
+            nowMillis = now
+        )
+        assertEquals(ReputationVerdict.UNKNOWN, policyEngine.evaluateDomain("override-unknown.example.com", now + 1000L).verdict)
+
+        store.put(
+            ReputationEntry(
+                domain = "override-unknown.example.com",
+                verdict = ReputationVerdict.BLOCK,
+                riskScore = 85f,
+                source = "guardian_keep_safe",
+                reason = "Blocked by user",
+                updatedAtMillis = now + 2000L,
+                expiresAtMillis = now + 2000L + 24L * 60L * 60L * 1000L,
+                userAllowlisted = false
+            )
+        )
+        assertEquals(PolicyAction.BLOCK, policyEngine.evaluateDomain("override-unknown.example.com", now + 3000L).action)
+
+        // 4. Stale putVerdict(ALLOW) cannot overwrite active BLOCK
+        cacheManager.putVerdict(
+            rawDomain = "override-unknown.example.com",
+            verdict = ReputationVerdict.ALLOW,
+            riskScore = 0f,
+            source = "stale_batch",
+            reason = "Stale allow",
+            nowMillis = now + 4000L
+        )
+        assertEquals(PolicyAction.BLOCK, policyEngine.evaluateDomain("override-unknown.example.com", now + 5000L).action)
+    }
+
+    @Test
+    fun blockEntry_expiresAfter24HourTtl() {
+        val now = 10_000_000L
+        val ttl24h = 24L * 60L * 60L * 1000L
+        store.put(
+            ReputationEntry(
+                domain = "ttl-block.example.com",
+                verdict = ReputationVerdict.BLOCK,
+                riskScore = 80f,
+                source = "guardian_keep_safe",
+                reason = "Blocked for 24h",
+                updatedAtMillis = now,
+                expiresAtMillis = now + ttl24h,
+                userAllowlisted = false
+            )
+        )
+
+        assertEquals(PolicyAction.BLOCK, policyEngine.evaluateDomain("ttl-block.example.com", now + ttl24h - 1L).action)
+        val afterExpiry = policyEngine.evaluateDomain("ttl-block.example.com", now + ttl24h + 1L)
+        assertFalse("Expired 24h BLOCK must not remain cached as permanent block", afterExpiry.action == PolicyAction.BLOCK)
+    }
 }
 

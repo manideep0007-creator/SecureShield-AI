@@ -127,6 +127,9 @@ dependencies {
     implementation("com.google.api-client:google-api-client-android:2.2.0")
     implementation("com.google.apis:google-api-services-gmail:v1-rev20220404-2.0.0")
 
+    // Firebase Cloud Messaging (data-only push wake-up when Firebase project is configured)
+    implementation("com.google.firebase:firebase-messaging:23.4.1")
+
     // Testing
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")

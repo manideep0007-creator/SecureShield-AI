@@ -60,24 +60,8 @@ class AppUpdateTest {
     }
 
     private fun fakeApi(versionResponse: () -> Response<com.google.gson.JsonObject>): SecureShieldApi =
-        object : SecureShieldApi {
-            override suspend fun scan(request: ScanInput) = throw UnsupportedOperationException()
-            override suspend fun sendFeedback(request: FeedbackRequest): Response<FeedbackSubmissionResponse> =
-                throw UnsupportedOperationException()
-            override suspend fun register(request: com.secureshield.ai.auth.RegisterRequest) =
-                throw UnsupportedOperationException()
-            override suspend fun login(request: com.secureshield.ai.auth.LoginRequest) =
-                throw UnsupportedOperationException()
-            override suspend fun googleAuth(request: com.secureshield.ai.auth.GoogleAuthRequest) =
-                throw UnsupportedOperationException()
-            override suspend fun logout(token: String) = throw UnsupportedOperationException()
-            override suspend fun healthCheck() = throw UnsupportedOperationException()
-            override suspend fun readinessCheck() = throw UnsupportedOperationException()
-            override suspend fun threatIntelligenceStatus() = throw UnsupportedOperationException()
-            override suspend fun getCurrentUser() = throw UnsupportedOperationException()
+        object : com.secureshield.ai.network.FakeSecureShieldApi() {
             override suspend fun getLatestAppVersion() = versionResponse()
-            override suspend fun checkDomainReputationBatch(request: BatchReputationRequest): Response<BatchReputationResponse> =
-                throw UnsupportedOperationException()
         }
 
     @Test

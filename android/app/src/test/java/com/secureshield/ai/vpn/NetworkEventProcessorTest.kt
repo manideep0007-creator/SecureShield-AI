@@ -92,14 +92,7 @@ class NetworkEventProcessorTest {
 
     @Test
     fun flushBatch_updatesLocalCacheAndBlocksSubsequentQueries() = runBlocking {
-        val fakeApi = object : SecureShieldApi {
-            override suspend fun scan(request: com.secureshield.ai.network.ScanInput) = throw UnsupportedOperationException()
-            override suspend fun sendFeedback(request: com.secureshield.ai.network.FeedbackRequest) = throw UnsupportedOperationException()
-            override suspend fun register(request: com.secureshield.ai.auth.RegisterRequest) = throw UnsupportedOperationException()
-            override suspend fun login(request: com.secureshield.ai.auth.LoginRequest) = throw UnsupportedOperationException()
-            override suspend fun googleAuth(request: com.secureshield.ai.auth.GoogleAuthRequest) = throw UnsupportedOperationException()
-            override suspend fun logout(token: String) = throw UnsupportedOperationException()
-            override suspend fun healthCheck() = throw UnsupportedOperationException()
+        val fakeApi = object : com.secureshield.ai.network.FakeSecureShieldApi() {
             override suspend fun checkDomainReputationBatch(request: BatchReputationRequest): Response<BatchReputationResponse> {
                 return Response.success(
                     BatchReputationResponse(

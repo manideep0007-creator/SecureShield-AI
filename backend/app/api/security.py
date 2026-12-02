@@ -347,8 +347,8 @@ class SecurityAndRateLimitMiddleware(BaseHTTPMiddleware):
 
         now = time.time()
 
-        # 2. Allow unauthenticated health & docs
-        if is_health_or_doc_path(path):
+        # 2. Allow unauthenticated health & docs, and Pub/Sub webhook (verified by OIDC inside route)
+        if is_health_or_doc_path(path) or path == "/api/gmail/pubsub/push":
             return await call_next(request)
 
         # 3. Apply dedicated strict rate limiting to Authentication endpoints (Phase 2)

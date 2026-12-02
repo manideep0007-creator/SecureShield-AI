@@ -33,8 +33,10 @@ class ThreatAlertWorker(
             
             override val accountActive: Boolean
                 get() {
-                    val account = GoogleSignIn.getLastSignedInAccount(applicationContext)
-                    return account != null && GoogleSignIn.hasPermissions(account, Scope(GmailScopes.GMAIL_READONLY))
+                    val account = GoogleSignIn.getLastSignedInAccount(applicationContext) ?: return false
+                    val email = account.email ?: return false
+                    return !GmailSyncStateStore.isAccountDisconnected(applicationContext, email) &&
+                        GoogleSignIn.hasPermissions(account, Scope(GmailScopes.GMAIL_READONLY))
                 }
 
             override fun updateLastCheck() {
@@ -43,14 +45,26 @@ class ThreatAlertWorker(
 
             override suspend fun fetchUnreadMessages(): GmailFetchResult {
                 val account = GoogleSignIn.getLastSignedInAccount(applicationContext) ?: throw Exception("No account")
-                return GmailScanner(applicationContext, account).fetchUnreadMessages()
+                val email = account.email ?: throw Exception("No account email")
+                return GmailScanner(applicationContext, account).fetchNewInboxMessages(applicationContext, email)
             }
 
-            override fun isProcessed(messageId: String): Boolean =
-                ProcessedMessageStore.isProcessed(applicationContext, messageId)
+            override fun isProcessed(messageId: String): Boolean {
+                val email = GoogleSignIn.getLastSignedInAccount(applicationContext)?.email
+                return if (!email.isNullOrBlank()) {
+                    GmailSyncStateStore.isMessageProcessed(applicationContext, email, messageId)
+                } else {
+                    ProcessedMessageStore.isProcessed(applicationContext, messageId)
+                }
+            }
 
             override fun markProcessed(messageId: String) {
-                ProcessedMessageStore.markProcessed(applicationContext, messageId)
+                val email = GoogleSignIn.getLastSignedInAccount(applicationContext)?.email
+                if (!email.isNullOrBlank()) {
+                    GmailSyncStateStore.markMessageProcessed(applicationContext, email, messageId)
+                } else {
+                    ProcessedMessageStore.markProcessed(applicationContext, messageId)
+                }
             }
 
             override suspend fun scan(input: ScanInput): UnifiedScanResponse? {
@@ -100,15 +114,36 @@ class ThreatAlertWorker(
             }
 
             override fun notifyScanResult(result: UnifiedScanResponse, target: String) {
-                com.secureshield.ai.notification.SmartNotificationManager.handleScanVerdict(
+                val messageId = result.results.firstOrNull()?.metadata?.get("gmail_message_id")?.toString()
+                    ?: target
+                com.secureshield.ai.notification.SmartNotificationManager.handleGmailScanVerdict(
                     applicationContext,
                     result,
-                    "com.google.android.gm",
-                    target
+                    subject = target,
+                    messageId = messageId
                 )
             }
         })
 
-        if (success) Result.success() else Result.retry()
+        if (success) {
+            val account = GoogleSignIn.getLastSignedInAccount(applicationContext)
+            val email = account?.email
+            if (!email.isNullOrBlank() && !GmailSyncStateStore.isAccountDisconnected(applicationContext, email)) {
+                GmailSyncStateStore.clearPendingPushEvent(applicationContext, email)
+                val topic = com.secureshield.ai.GmailPushConfig.getConfiguredTopic(applicationContext)
+                if (!topic.isNullOrBlank() && com.secureshield.ai.GmailPushConfig.isPubSubPushConfigured(applicationContext)) {
+                    runCatching {
+                        GmailScanner(applicationContext, account).ensureInboxWatch(applicationContext, email, topic)
+                    }
+                }
+            }
+            applicationContext.sendBroadcast(
+                android.content.Intent("com.secureshield.ai.ACTION_TELEMETRY_UPDATED")
+                    .setPackage(applicationContext.packageName)
+            )
+            Result.success()
+        } else {
+            Result.retry()
+        }
     }
 }

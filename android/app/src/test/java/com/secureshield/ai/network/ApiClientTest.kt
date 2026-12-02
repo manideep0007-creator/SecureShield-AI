@@ -519,4 +519,42 @@ class ApiClientTest {
             ApiClient.resetBaseUrl()
         }
     }
+
+    @Test
+    fun `test formatBearerHeader normalizes raw and prefixed tokens`() {
+        assertEquals("Bearer abc123", ApiClient.formatBearerHeader("abc123"))
+        assertEquals("Bearer abc123", ApiClient.formatBearerHeader("Bearer abc123"))
+        assertEquals("Bearer abc123", ApiClient.formatBearerHeader("  bearer   abc123  "))
+    }
+
+    @Test
+    fun `test logout sends single Bearer Authorization header without interceptor duplication`() = runTest {
+        mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody("{\"status\":\"logged_out\"}"))
+        ApiClient.setBaseUrl(mockWebServer.url("/").toString())
+        val previousProvider = ApiClient.authTokenProvider
+        ApiClient.authTokenProvider = { "provider-token" }
+        try {
+            val response = ApiClient.api.logout(ApiClient.formatBearerHeader("logout-token-123"))
+            assertTrue(response.isSuccessful)
+            val recorded = mockWebServer.takeRequest()
+            assertEquals("POST", recorded.method)
+            assertEquals("/api/auth/logout", recorded.path)
+            assertEquals(listOf("Bearer logout-token-123"), recorded.headers.values("Authorization"))
+        } finally {
+            ApiClient.authTokenProvider = previousProvider
+            ApiClient.resetBaseUrl()
+        }
+    }
+
+    @Test
+    fun `test cold-start vs warm timeouts adapt to isServerAwake`() {
+        ApiClient.isServerAwake = false
+        assertEquals(60_000L, ApiClient.effectiveHealthTimeoutMs())
+        assertEquals(60_000L, ApiClient.effectiveScanTimeoutMs())
+
+        ApiClient.isServerAwake = true
+        assertEquals(10_000L, ApiClient.effectiveHealthTimeoutMs())
+        assertEquals(15_000L, ApiClient.effectiveScanTimeoutMs())
+        ApiClient.isServerAwake = false
+    }
 }

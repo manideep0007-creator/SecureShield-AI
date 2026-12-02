@@ -115,17 +115,17 @@ class ScanHistoryDatabase(
     fun getPage(limit: Int, offset: Int, filter: ScanHistoryFilter = ScanHistoryFilter()): List<ScanHistoryRecord> {
         val safeLimit = limit.coerceIn(1, ScanHistorySanitizer.MAX_PAGE_SIZE)
         val safeOffset = offset.coerceAtLeast(0)
-        val conditions = mutableListOf<String>()
+        val conditions = mutableListOf("$COLUMN_SOURCE_TYPE != 'demo'")
         val args = mutableListOf<String>()
         filter.classification?.takeIf { it in CLASSIFICATIONS }?.let {
             conditions += "$COLUMN_CLASSIFICATION = ?"
             args += it
         }
-        filter.sourceType?.lowercase()?.takeIf { it in SOURCE_TYPES }?.let {
+        filter.sourceType?.lowercase()?.takeIf { it in SOURCE_TYPES && it != "demo" }?.let {
             conditions += "$COLUMN_SOURCE_TYPE = ?"
             args += it
         }
-        val selection = conditions.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
+        val selection = conditions.joinToString(" AND ")
         return readableDatabase.query(
             TABLE_HISTORY,
             null,
@@ -150,6 +150,12 @@ class ScanHistoryDatabase(
 
     fun deleteAll(): Int = writableDatabase.delete(TABLE_HISTORY, null, null)
 
+    fun deleteDemoRecords(): Int = writableDatabase.delete(
+        TABLE_HISTORY,
+        "$COLUMN_SOURCE_TYPE = ?",
+        arrayOf("demo")
+    )
+
     fun updateFeedbackState(scanId: String, feedbackState: String): Boolean {
         if (feedbackState !in FEEDBACK_STATES) return false
         val values = ContentValues().apply { put(COLUMN_FEEDBACK_STATE, feedbackState) }
@@ -159,11 +165,14 @@ class ScanHistoryDatabase(
     fun getStats(): ScanHistoryStats {
         var total = 0
         var threats = 0
-        readableDatabase.rawQuery("SELECT COUNT(*) FROM $TABLE_HISTORY", null).use { cursor ->
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM $TABLE_HISTORY WHERE $COLUMN_SOURCE_TYPE != 'demo'",
+            null
+        ).use { cursor ->
             if (cursor.moveToFirst()) total = cursor.getInt(0)
         }
         readableDatabase.rawQuery(
-            "SELECT COUNT(*) FROM $TABLE_HISTORY WHERE $COLUMN_CLASSIFICATION IN ('Suspicious', 'Deceptive', 'Phishing', 'Malware')",
+            "SELECT COUNT(*) FROM $TABLE_HISTORY WHERE $COLUMN_SOURCE_TYPE != 'demo' AND $COLUMN_CLASSIFICATION IN ('Suspicious', 'Deceptive', 'Phishing', 'Malware')",
             null
         ).use { cursor ->
             if (cursor.moveToFirst()) threats = cursor.getInt(0)

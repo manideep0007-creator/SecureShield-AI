@@ -1266,13 +1266,25 @@
                                             android:singleLine="true" />
 
                                         <TextView
+                                            android:id="@+id/text_inbox_sync_mode"
                                             android:layout_width="wrap_content"
                                             android:layout_height="wrap_content"
-                                            android:text="Gmail access uses OAuth"
+                                            android:text="Read-only OAuth • Periodic sync"
                                             android:textSize="10.5sp"
                                             android:textColor="@color/text_secondary"
                                             android:fontFamily="monospace"
                                             android:layout_marginTop="2dp" />
+
+                                        <TextView
+                                            android:id="@+id/btn_inbox_disconnect"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:text="Disconnect Gmail"
+                                            android:textSize="11sp"
+                                            android:textStyle="bold"
+                                            android:textColor="@color/threat_critical"
+                                            android:paddingTop="4dp"
+                                            android:visibility="gone" />
                                     </LinearLayout>
 
                                     <androidx.appcompat.widget.SwitchCompat
@@ -1398,22 +1410,6 @@
                             android:orientation="vertical"
                             android:visibility="gone"
                             android:layout_marginBottom="12dp" />
-
-                        <!-- Sticky Scan Trigger Button -->
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btn_inbox_card_scan_demo"
-                            android:layout_width="match_parent"
-                            android:layout_height="52dp"
-                            android:text="TRY A SAMPLE EMAIL SCAN"
-                            android:textStyle="bold"
-                            android:textSize="13sp"
-                            android:textColor="@color/text_on_accent"
-                            android:background="@drawable/bg_btn_primary_cyber"
-                            app:backgroundTint="@null"
-                            app:icon="@drawable/ic_guardian_radar"
-                            app:iconTint="@color/text_on_accent"
-                            app:iconGravity="textStart"
-                            android:letterSpacing="0.04" />
                     </LinearLayout>
                 </FrameLayout>
             </ScrollView>

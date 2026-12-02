@@ -14,13 +14,88 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.secureshield.ai.GmailEmail
 import com.secureshield.ai.R
+import com.secureshield.ai.history.ScanHistorySanitizer
 import com.secureshield.ai.network.ApiClient
 import com.secureshield.ai.network.ProbeResult
 import com.secureshield.ai.network.ServerSettings
 import com.secureshield.ai.network.UnifiedScanResponse
 import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
+
+data class FormattedScanExplanation(
+    val titleBadge: String,
+    val riskScoreLine: String,
+    val targetSummary: String,
+    val reasons: List<String>,
+    val recommendedAction: String
+)
+
+object UserScanExplanationFormatter {
+    const val MAX_USER_REASONS = 3
+
+    fun format(
+        result: UnifiedScanResponse,
+        displayedTarget: String?,
+        gmailEmail: GmailEmail? = null
+    ): FormattedScanExplanation {
+        val badge = if (gmailEmail != null) {
+            "${result.classification.uppercase(Locale.ROOT)} EMAIL"
+        } else {
+            result.classification.uppercase(Locale.ROOT)
+        }
+        val riskScoreLine = "Risk Score: ${String.format(Locale.US, "%.0f", result.risk_score)} / 100"
+
+        val targetSummary = if (gmailEmail != null) {
+            buildString {
+                appendLine("Source: Gmail inbox")
+                appendLine("Sender: ${gmailEmail.sender?.takeIf(String::isNotBlank) ?: "Unknown sender"}")
+                appendLine("Subject: ${gmailEmail.subject?.takeIf(String::isNotBlank) ?: "No subject"}")
+                val receivedText = gmailEmail.receivedAtMillis?.let {
+                    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it))
+                } ?: "Not provided by Gmail"
+                append("Received: $receivedText")
+            }
+        } else {
+            "Target: ${displayedTarget?.takeIf(String::isNotBlank) ?: "Scan ID: ${result.scan_id}"}"
+        }
+
+        val evidenceReasons = result.risk_assessment.evidence.mapNotNull { item ->
+            item.description?.trim()?.takeIf(String::isNotBlank)
+        }
+        val rawReasons = if (result.risk_assessment.reasons.isNotEmpty()) {
+            result.risk_assessment.reasons
+        } else {
+            evidenceReasons
+        }
+        val reasons = rawReasons
+            .map { it.trim() }
+            .filter(String::isNotBlank)
+            .distinct()
+            .take(MAX_USER_REASONS)
+
+        val recommendedAction = result.risk_assessment.recommended_action
+            .trim()
+            .ifBlank {
+                if (result.classification.equals("Safe", ignoreCase = true)) {
+                    "No threats detected. Exercise normal caution."
+                } else {
+                    "Do not click links, open attachments, or share personal information."
+                }
+            }
+
+        return FormattedScanExplanation(
+            titleBadge = badge,
+            riskScoreLine = riskScoreLine,
+            targetSummary = targetSummary,
+            reasons = reasons,
+            recommendedAction = recommendedAction
+        )
+    }
+}
 
 /**
  * Shared UI dialog builders and verdict styling helpers for MainActivity.
@@ -93,7 +168,8 @@ object MainActivityDialogs {
     fun showScanDetailDialog(
         activity: AppCompatActivity,
         result: UnifiedScanResponse,
-        displayedTarget: String?
+        displayedTarget: String?,
+        gmailEmail: GmailEmail? = null
     ) {
         val view = activity.layoutInflater.inflate(R.layout.dialog_scan_details, null)
         val badge = view.findViewById<TextView>(R.id.dialog_badge_classification)
@@ -102,39 +178,39 @@ object MainActivityDialogs {
         val textTarget = view.findViewById<TextView>(R.id.dialog_text_target)
         val textAction = view.findViewById<TextView>(R.id.dialog_text_action)
         val textReasons = view.findViewById<TextView>(R.id.dialog_text_reasons)
+        val btnToggleTechnical = view.findViewById<TextView>(R.id.dialog_btn_toggle_technical)
         val btnClose = view.findViewById<Button>(R.id.dialog_btn_close)
 
-        badge.text = result.classification.uppercase()
+        val formatted = UserScanExplanationFormatter.format(result, displayedTarget, gmailEmail)
+        badge.text = formatted.titleBadge
         applyVerdictBadgeStyle(badge, result.classification)
 
-        val confidencePct = (result.risk_assessment.confidence * 100).toInt()
-        textRisk.text = "Risk Score: ${formatScore(result.risk_score)} / 100"
-        textConf.text = "Confidence: ${confidencePct}%"
+        textRisk.text = formatted.riskScoreLine
+        textConf.visibility = View.GONE
 
-        val targetDisplay = displayedTarget?.takeIf { it.isNotBlank() } ?: "Scan ID: ${result.scan_id}"
-        textTarget.text = "Target: $targetDisplay"
-        textAction.text = result.risk_assessment.recommended_action.ifBlank { "No specific action required." }
+        textTarget.text = formatted.targetSummary
+        textAction.text = formatted.recommendedAction
 
-        val explanationLines = buildList {
-            addAll(result.risk_assessment.reasons)
-            if (result.risk_assessment.flags.isNotEmpty()) {
-                add("Indicators: ${result.risk_assessment.flags.joinToString()}")
-            }
-            result.risk_assessment.evidence.forEach { item ->
-                add(item.description?.takeIf(String::isNotBlank) ?: "${item.key}: ${item.value}")
-            }
-            result.warnings.forEach { add("Warning: $it") }
-        }.distinct()
-
-        textReasons.text = if (explanationLines.isNotEmpty()) {
-            explanationLines.joinToString("\n• ", prefix = "• ")
+        textReasons.text = if (formatted.reasons.isNotEmpty()) {
+            formatted.reasons.joinToString("\n• ", prefix = "• ")
         } else {
-            "No specific threat indicators triggered."
+            "• No specific threat indicators triggered."
         }
 
         val containerEngines = view.findViewById<LinearLayout>(R.id.dialog_container_engines)
-        if (containerEngines != null && result.results.isNotEmpty()) {
+        val hasTechnicalDetails = result.results.isNotEmpty() || result.risk_assessment.flags.isNotEmpty()
+        if (containerEngines != null && hasTechnicalDetails) {
+            containerEngines.visibility = View.GONE
             containerEngines.removeAllViews()
+            if (result.risk_assessment.flags.isNotEmpty()) {
+                val rawFlagsView = TextView(activity).apply {
+                    text = "Internal indicators: ${result.risk_assessment.flags.joinToString()}"
+                    textSize = 11f
+                    setTextColor(ContextCompat.getColor(activity, R.color.text_muted))
+                    setPadding(0, 8, 0, 8)
+                }
+                containerEngines.addView(rawFlagsView)
+            }
             result.results.forEach { engine ->
                 val engineRow = LinearLayout(activity).apply {
                     orientation = LinearLayout.VERTICAL
@@ -180,6 +256,14 @@ object MainActivityDialogs {
                 }
                 containerEngines.addView(engineRow)
             }
+            btnToggleTechnical?.visibility = View.VISIBLE
+            btnToggleTechnical?.setOnClickListener {
+                val show = containerEngines.visibility != View.VISIBLE
+                containerEngines.visibility = if (show) View.VISIBLE else View.GONE
+                btnToggleTechnical.text = if (show) "Hide technical details" else "Show technical details"
+            }
+        } else {
+            btnToggleTechnical?.visibility = View.GONE
         }
 
         val dialog = AlertDialog.Builder(activity)

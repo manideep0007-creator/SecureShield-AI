@@ -13,13 +13,17 @@ data class GmailEmail(
     val recipient: String?,
     val subject: String?,
     val bodyText: String,
-    val embeddedUrls: List<String>
+    val embeddedUrls: List<String>,
+    val receivedAtMillis: Long? = null,
+    val attachmentNames: List<String> = emptyList()
 ) {
     fun toScanInput(clientId: String? = null): ScanInput {
         val displayText = buildList {
             subject?.let { add("Subject: $it") }
             sender?.let { add("From: $it") }
-            recipient?.let { add("To: $it") }
+            if (attachmentNames.isNotEmpty()) {
+                add("Attachments: ${attachmentNames.joinToString()}")
+            }
             add("")
             add(bodyText)
         }.joinToString("\n")
@@ -27,11 +31,16 @@ data class GmailEmail(
             "gmail_message_id" to messageId,
             "embedded_urls" to embeddedUrls
         )
-        recipient?.let { metadata["recipient"] = it }
+        sender?.let { metadata["sender"] = it }
         subject?.let { metadata["subject"] = it }
+        receivedAtMillis?.let { metadata["received_at_millis"] = it }
+        if (attachmentNames.isNotEmpty()) {
+            metadata["attachment_names"] = attachmentNames
+        }
         return ScanInput(
             text = displayText,
             url = embeddedUrls.firstOrNull(),
+            file_name = attachmentNames.firstOrNull(),
             sender_id = sender,
             source_channel = "gmail",
             metadata = metadata,
@@ -60,7 +69,8 @@ object GmailMessageExtractor {
         }
         val plainParts = mutableListOf<String>()
         val htmlParts = mutableListOf<String>()
-        collectTextParts(payload, plainParts, htmlParts)
+        val attachmentNames = mutableListOf<String>()
+        collectTextAndAttachments(payload, plainParts, htmlParts, attachmentNames)
         val readableHtml = htmlParts.map(::htmlToText)
         val body = plainParts.takeIf { it.isNotEmpty() }?.joinToString("\n")
             ?: readableHtml.takeIf { it.isNotEmpty() }?.joinToString("\n")
@@ -80,13 +90,25 @@ object GmailMessageExtractor {
                 recipient = headers["to"]?.takeIf(String::isNotBlank),
                 subject = headers["subject"]?.takeIf(String::isNotBlank),
                 bodyText = normalizedBody,
-                embeddedUrls = urls
+                embeddedUrls = urls,
+                receivedAtMillis = message.internalDate?.takeIf { it > 0L },
+                attachmentNames = attachmentNames.distinct()
             )
         )
     }
 
-    private fun collectTextParts(part: MessagePart, plainParts: MutableList<String>, htmlParts: MutableList<String>) {
-        if (!part.filename.isNullOrBlank() || !part.body?.attachmentId.isNullOrBlank()) return
+    private fun collectTextAndAttachments(
+        part: MessagePart,
+        plainParts: MutableList<String>,
+        htmlParts: MutableList<String>,
+        attachmentNames: MutableList<String>
+    ) {
+        val filename = part.filename?.trim()?.takeIf(String::isNotEmpty)
+        if (filename != null) {
+            attachmentNames += filename
+            return
+        }
+        if (!part.body?.attachmentId.isNullOrBlank()) return
         val mimeType = part.mimeType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
         if (mimeType == "text/plain" || mimeType == "text/html") {
             decodePart(part)?.takeIf(String::isNotBlank)?.let { decoded ->
@@ -94,7 +116,7 @@ object GmailMessageExtractor {
             }
             return
         }
-        part.parts.orEmpty().forEach { collectTextParts(it, plainParts, htmlParts) }
+        part.parts.orEmpty().forEach { collectTextAndAttachments(it, plainParts, htmlParts, attachmentNames) }
     }
 
     private fun decodePart(part: MessagePart): String? {

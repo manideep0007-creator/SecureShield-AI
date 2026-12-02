@@ -107,6 +107,7 @@ class MainActivity : AppCompatActivity() {
     
     private var currentResult: UnifiedScanResponse? = null
     private var currentResultSourceType = "unknown"
+    private var currentGmailEmail: GmailEmail? = null
     private var gmailScanInProgress = false
     private var gmailSessionInvalid = false
     private var lastRateLimitToastMs = 0L
@@ -166,8 +167,11 @@ class MainActivity : AppCompatActivity() {
 
         when (GmailOAuthOutcomeMapper.classify(account != null, statusCode, GoogleSignInStatusCodes.SIGN_IN_CANCELLED)) {
             GmailOAuthOutcome.AUTHORIZED -> processUnreadMessages(account!!)
-            GmailOAuthOutcome.CANCELLED, GmailOAuthOutcome.FAILED -> {
-                scanDemoGmailMessage("DEMO MESSAGE - not from your inbox")
+            GmailOAuthOutcome.CANCELLED -> {
+                finishGmailFlow("Gmail sign-in cancelled.")
+            }
+            GmailOAuthOutcome.FAILED -> {
+                finishGmailFlow("Gmail sign-in failed. Please try again.")
             }
         }
     }
@@ -297,10 +301,6 @@ class MainActivity : AppCompatActivity() {
         btnScanGmail.setOnClickListener {
             beginGmailScan()
         }
-        btnScanGmail.setOnLongClickListener {
-            scanDemoGmailMessage()
-            true
-        }
 
         findViewById<View>(R.id.btn_quick_scan_text)?.setOnClickListener {
             showCustomInputScanDialog()
@@ -313,18 +313,18 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.btn_deep_audit)?.setOnClickListener {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             val clipText = clipboard?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
-            if (!clipText.isNullOrBlank() && (clipText.startsWith("http://") || clipText.startsWith("https://") || clipText.length > 8)) {
+            if (!clipText.isNullOrBlank() && (clipText.startsWith("http://", ignoreCase = true) || clipText.startsWith("https://", ignoreCase = true) || clipText.length > 8)) {
                 lifecycleScope.launch {
                     progressBar.visibility = View.VISIBLE
-                    badgeCategory.text = "Deep Neural Audit..."
+                    badgeCategory.text = "Scanning..."
                     textTarget.text = clipText.take(120)
                     textTarget.visibility = View.VISIBLE
-                    val input = if (clipText.startsWith("http://") || clipText.startsWith("https://")) ScanInput(url = clipText) else ScanInput(text = clipText)
+                    val input = if (clipText.startsWith("http://", ignoreCase = true) || clipText.startsWith("https://", ignoreCase = true)) ScanInput(url = clipText) else ScanInput(text = clipText)
                     executeScan(input, "Deep audit scanned", "Audit", "manual").join()
                     progressBar.visibility = View.GONE
                 }
             } else {
-                scanDemoGmailMessage("Running Deep Neural Audit across 1,024 memory & socket nodes...")
+                showCustomInputScanDialog()
             }
         }
 
@@ -549,22 +549,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showRecordDetails(record: ScanHistoryRecord) {
+        val sourceLabel = if (record.sourceType == "gmail") "Gmail inbox" else record.sourceType
+        val conciseReasons = record.reasons.distinct().take(3)
         val details = buildString {
             appendLine("Classification: ${record.classification}")
             appendLine("Risk score: ${formatScore(record.riskScore)} / 100")
-            appendLine("Confidence: ${(record.confidence * 100).toInt()}%")
-            appendLine("Source: ${record.sourceType}")
+            appendLine("Source: $sourceLabel")
             appendLine("Scanned: ${formatTimestamp(record.timestampMillis)}")
-            appendLine("Feedback: ${record.feedbackState ?: "Not submitted locally"}")
             appendLine()
-            appendLine("Reasons:")
-            if (record.reasons.isEmpty()) appendLine("None") else record.reasons.forEach { appendLine("• $it") }
+            appendLine("Why was this flagged?")
+            if (conciseReasons.isEmpty()) appendLine("No specific threat indicators triggered.")
+            else conciseReasons.forEach { appendLine("• $it") }
             appendLine()
             appendLine("Recommended action:")
-            appendLine(record.recommendedAction.ifBlank { "None" })
-            appendLine()
-            appendLine("Flags:")
-            appendLine(record.flags.takeIf(List<String>::isNotEmpty)?.joinToString() ?: "None")
+            appendLine(record.recommendedAction.ifBlank { "No specific action required." })
         }
         AlertDialog.Builder(this)
             .setTitle("${record.classification} scan")
@@ -594,29 +592,135 @@ class MainActivity : AppCompatActivity() {
             beginGmailScan()
         }
 
-        findViewById<View>(R.id.btn_inbox_card_scan_demo)?.setOnClickListener {
-            scanDemoGmailMessage("Triaging sample phishing lure...")
+        findViewById<View>(R.id.btn_inbox_disconnect)?.setOnClickListener {
+            disconnectGmailAccount()
         }
 
         updateInboxTab()
+    }
+
+    private fun disconnectGmailAccount() {
+        val account = GoogleSignIn.getLastSignedInAccount(this)
+        val email = account?.email
+        if (account != null && !email.isNullOrBlank()) {
+            val serverAccountId = com.secureshield.ai.background.GmailSyncStateStore.getServerAccountId(this, email)
+            val fcmToken = com.secureshield.ai.background.GmailSyncStateStore.getFcmToken(this)
+            lifecycleScope.launch(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                runCatching { GmailScanner(applicationContext, account).stopInboxWatch() }
+                runCatching {
+                    ApiClient.api.unregisterGmailPushDevice(
+                        com.secureshield.ai.network.GmailPushUnregisterRequest(
+                            account_id = serverAccountId,
+                            fcm_token = fcmToken
+                        )
+                    )
+                }
+            }
+        }
+        com.secureshield.ai.background.GmailSyncStateStore.disconnectAccount(this, email)
+        BackgroundProtectionManager.setEnabled(this, false)
+        gmailSessionInvalid = true
+        val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestEmail()
+            .build()
+        GoogleSignIn.getClient(this, options).signOut().addOnCompleteListener {
+            updateInboxTab()
+            Toast.makeText(this, "Gmail account disconnected and monitoring stopped.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun refreshGmailPushStatusAndWatch(account: GoogleSignInAccount?, email: String?) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val statusResp = runCatching { ApiClient.api.getGmailPushStatus() }.getOrNull()
+            val body = statusResp?.body()
+            if (statusResp?.isSuccessful == true && body != null) {
+                GmailPushConfig.updateFromBackendStatus(applicationContext, body.push_ready, body.topic_name)
+                withContext(Dispatchers.Main) {
+                    findViewById<TextView>(R.id.text_inbox_sync_mode)?.text =
+                        GmailPushConfig.syncModeLabel(this@MainActivity)
+                }
+                val topic = body.topic_name
+                if (account != null && !email.isNullOrBlank() &&
+                    !topic.isNullOrBlank() &&
+                    GmailPushConfig.isPubSubPushConfigured(applicationContext) &&
+                    !com.secureshield.ai.background.GmailSyncStateStore.isAccountDisconnected(applicationContext, email)
+                ) {
+                    val watch = runCatching {
+                        GmailScanner(applicationContext, account).ensureInboxWatch(applicationContext, email, topic)
+                    }.getOrNull()
+                    val activeToken = if (GmailPushConfig.isFirebaseInitialized(applicationContext)) {
+                        runCatching {
+                            com.google.android.gms.tasks.Tasks.await(
+                                com.google.firebase.messaging.FirebaseMessaging.getInstance().token
+                            )
+                        }.getOrNull()
+                    } else null
+                    val previousToken = if (!activeToken.isNullOrBlank()) {
+                        com.secureshield.ai.background.GmailSyncStateStore.rotateFcmToken(applicationContext, activeToken)
+                    } else null
+                    val fcmToken = activeToken ?: com.secureshield.ai.background.GmailSyncStateStore.getFcmToken(applicationContext)
+                    val idToken = account.idToken
+                    val profileEmail = runCatching {
+                        GmailScanner(applicationContext, account).getProfileEmail()
+                    }.getOrNull() ?: email
+                    if (!fcmToken.isNullOrBlank() && !idToken.isNullOrBlank()) {
+                        runCatching {
+                            val regResp = ApiClient.api.registerGmailPushDevice(
+                                com.secureshield.ai.network.GmailPushRegisterRequest(
+                                    google_id_token = idToken,
+                                    gmail_profile_email = profileEmail,
+                                    fcm_token = fcmToken,
+                                    previous_fcm_token = previousToken,
+                                    watch_expiration_ms = watch?.expirationMillis
+                                        ?: com.secureshield.ai.background.GmailSyncStateStore.getWatchExpirationMillis(applicationContext, email),
+                                    history_id = (watch?.historyId
+                                        ?: com.secureshield.ai.background.GmailSyncStateStore.getHistoryId(applicationContext, email))?.toString()
+                                )
+                            )
+                            regResp.body()?.account_id?.let { serverAccountId ->
+                                com.secureshield.ai.background.GmailSyncStateStore.setServerAccountId(
+                                    applicationContext,
+                                    email,
+                                    serverAccountId
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun updateInboxTab() {
         val switchInboxTabProtection = findViewById<SwitchCompat>(R.id.switch_inbox_tab_protection)
         switchInboxTabProtection?.isChecked = BackgroundProtectionManager.isEnabled(this)
         val accountText = findViewById<TextView>(R.id.text_inbox_account)
+        val syncModeText = findViewById<TextView>(R.id.text_inbox_sync_mode)
+        val disconnectBtn = findViewById<View>(R.id.btn_inbox_disconnect)
+        syncModeText?.text = GmailPushConfig.syncModeLabel(this)
+
         val account = GoogleSignIn.getLastSignedInAccount(this)
-        if (account?.email != null) {
-            accountText?.text = "Connected: ${account.email}"
+        val email = account?.email
+        val isConnected = !email.isNullOrBlank() &&
+            !com.secureshield.ai.background.GmailSyncStateStore.isAccountDisconnected(this, email) &&
+            GoogleSignIn.hasPermissions(account, Scope(GmailScopes.GMAIL_READONLY))
+        if (isConnected) {
+            accountText?.text = "Connected: $email"
+            disconnectBtn?.visibility = View.VISIBLE
+            refreshGmailPushStatusAndWatch(account, email)
         } else {
             accountText?.text = "No Gmail account connected"
+            disconnectBtn?.visibility = View.GONE
+            refreshGmailPushStatusAndWatch(null, null)
         }
 
         lifecycleScope.launch {
+            scanHistoryRepository.deleteDemoRecords()
             val records = scanHistoryRepository.getPage(limit = 100, offset = 0)
-            val emailRecords = records.filter { it.sourceType == "gmail" || it.sourceType == "demo" }
+            val emailRecords = records.filter { it.sourceType == "gmail" }
+            val threatRecords = emailRecords.filter { isThreatClassification(it.classification) }
             val auditedCount = emailRecords.size
-            val threatCount = emailRecords.count { it.classification != "Safe" }
+            val threatCount = threatRecords.size
 
             findViewById<TextView>(R.id.text_inbox_audited_count)?.text = "$auditedCount"
             val threatsView = findViewById<TextView>(R.id.text_inbox_threats_count)
@@ -633,7 +737,7 @@ class MainActivity : AppCompatActivity() {
             val cleanCard = findViewById<View>(R.id.card_inbox_clean_status)
             val badgeView = findViewById<TextView>(R.id.text_inbox_detection_badge)
 
-            if (emailRecords.isEmpty()) {
+            if (threatRecords.isEmpty()) {
                 cleanCard?.visibility = View.VISIBLE
                 streamContainer?.visibility = View.GONE
                 badgeView?.text = "ALL CLEAR"
@@ -643,7 +747,7 @@ class MainActivity : AppCompatActivity() {
                 cleanCard?.visibility = View.GONE
                 streamContainer?.visibility = View.VISIBLE
                 streamContainer?.removeAllViews()
-                emailRecords.take(5).forEach { record ->
+                threatRecords.take(5).forEach { record ->
                     streamContainer?.addView(createHistoryRow(record))
                 }
                 if (threatCount > 0) {
@@ -676,8 +780,9 @@ class MainActivity : AppCompatActivity() {
                 .setPositiveButton("Log Out") { _, _ ->
                     val token = com.secureshield.ai.auth.UserSessionManager.getAuthToken(this)
                     if (!token.isNullOrBlank()) {
-                        lifecycleScope.launch(Dispatchers.IO) {
-                            runCatching { ApiClient.api.logout(token) }
+                        val bearerHeader = ApiClient.formatBearerHeader(token)
+                        lifecycleScope.launch(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                            runCatching { ApiClient.api.logout(bearerHeader) }
                         }
                     }
                     com.secureshield.ai.auth.UserSessionManager.clearSession(this)
@@ -791,6 +896,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshTelemetryMetrics() {
         lifecycleScope.launch {
+            scanHistoryRepository.deleteDemoRecords()
             val stats = scanHistoryRepository.getStats()
             findViewById<TextView>(R.id.text_telemetry_audited)?.text = "SCANS: ${stats.totalScans}"
             val threatsView = findViewById<TextView>(R.id.text_telemetry_threats)
@@ -983,32 +1089,54 @@ class MainActivity : AppCompatActivity() {
         btnScanGmail.isEnabled = false
         val gmailScope = Scope(GmailScopes.GMAIL_READONLY)
         val account = GoogleSignIn.getLastSignedInAccount(this)
-        if (!gmailSessionInvalid && account != null && GoogleSignIn.hasPermissions(account, gmailScope)) {
+        val email = account?.email
+        if (!gmailSessionInvalid && account != null && !email.isNullOrBlank() &&
+            !com.secureshield.ai.background.GmailSyncStateStore.isAccountDisconnected(this, email) &&
+            GoogleSignIn.hasPermissions(account, gmailScope)
+        ) {
             processUnreadMessages(account)
             return
         }
 
-        val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+        val stringResClientId = runCatching {
+            val resId = resources.getIdentifier("default_web_client_id", "string", packageName)
+            if (resId != 0) getString(resId) else null
+        }.getOrNull()
+        val webClientId = com.secureshield.ai.auth.GoogleAuthHelper.resolveWebClientId(
+            buildConfigClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID,
+            stringResClientId = stringResClientId
+        )
+        val optionsBuilder = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
             .requestEmail()
             .requestScopes(gmailScope)
-            .build()
+        if (!webClientId.isNullOrBlank()) {
+            optionsBuilder.requestIdToken(webClientId)
+        }
+        val options = optionsBuilder.build()
         try {
             googleSignInLauncher.launch(GoogleSignIn.getClient(this, options).signInIntent)
         } catch (e: Exception) {
-            Toast.makeText(this, "Failed to launch Google Sign-In: ${e.localizedMessage ?: "Unknown error"}", Toast.LENGTH_LONG).show()
+            finishGmailFlow("Failed to launch Google Sign-In: ${e.localizedMessage ?: "Unknown error"}")
         }
     }
 
     private fun processUnreadMessages(account: GoogleSignInAccount) {
         gmailSessionInvalid = false
-        badgeCategory.text = "Scanning..."
+        val accountEmail = account.email?.trim()?.takeIf(String::isNotBlank)
+        if (accountEmail == null) {
+            finishGmailFlow("Connected Google account did not provide an email address.")
+            return
+        }
+        com.secureshield.ai.background.GmailSyncStateStore.setConnectedAccount(applicationContext, accountEmail)
+        refreshGmailPushStatusAndWatch(account, accountEmail)
+        badgeCategory.text = "Syncing Gmail inbox..."
         progressBar.visibility = View.VISIBLE
 
         lifecycleScope.launch {
             try {
-                when (val fetch = GmailScanner(this@MainActivity, account).fetchUnreadMessages()) {
-                    GmailFetchResult.NoUnreadMessages -> finishGmailFlow("No unread Gmail messages found.")
-                    is GmailFetchResult.NoReadableMessages -> finishGmailFlow("Unread messages had no supported text body.")
+                when (val fetch = GmailScanner(this@MainActivity, account).fetchNewInboxMessages(applicationContext, accountEmail)) {
+                    GmailFetchResult.NoUnreadMessages -> finishGmailFlow("No new Gmail inbox messages found.")
+                    is GmailFetchResult.NoReadableMessages -> finishGmailFlow("New inbox messages had no supported text body.")
                     is GmailFetchResult.Failure -> {
                         if (fetch.kind == GmailFailureKind.AUTHENTICATION_REQUIRED) gmailSessionInvalid = true
                         val msg = gmailFailureMessage(fetch.kind)
@@ -1017,41 +1145,50 @@ class MainActivity : AppCompatActivity() {
                     }
                     is GmailFetchResult.Messages -> {
                         val pendingEmails = fetch.emails.filterNot {
-                            ProcessedMessageStore.isProcessed(applicationContext, it.messageId)
+                            com.secureshield.ai.background.GmailSyncStateStore.isMessageProcessed(
+                                applicationContext,
+                                accountEmail,
+                                it.messageId
+                            )
                         }
 
                         if (pendingEmails.isEmpty()) {
-                            finishGmailFlow("All ${fetch.emails.size} unread messages were already scanned.")
+                            finishGmailFlow("All ${fetch.emails.size} inbox messages were already scanned.")
                             return@launch
                         }
 
-                        badgeCategory.text = "Auditing unread emails..."
+                        badgeCategory.text = "Auditing inbox emails..."
 
                         var scannedCount = 0
                         GmailEmailScanDispatcher.dispatch(pendingEmails) { email ->
                             textTarget.text = buildString {
                                 appendLine("From: ${email.sender ?: "Unknown sender"}")
-                                email.recipient?.let { appendLine("To: $it") }
                                 email.subject?.let { appendLine("Subject: $it") }
-                                append("Message: ${email.messageId}")
+                                append("Source: Gmail inbox")
                             }
                             progressBar.visibility = View.VISIBLE
-                            var scanSucceeded = false
+                            var completedResult: UnifiedScanResponse? = null
                             executeScan(
                                 input = email.toScanInput(),
-                                notifyTitle = "Threat in email from ${email.sender ?: "unknown sender"}",
-                                categorySuffix = "Email",
+                                notifyTitle = "Email security check",
+                                categorySuffix = "Gmail inbox",
                                 sourceType = "gmail",
-                                onScanCompleted = { scanSucceeded = true }
+                                onScanCompleted = { res -> completedResult = res },
+                                gmailEmail = email
                             ).join()
-                            if (scanSucceeded) {
-                                ProcessedMessageStore.markProcessed(applicationContext, email.messageId)
+                            val res = completedResult
+                            if (res != null && res.status != "failed_scan" && res.status != "local_heuristic_scan") {
+                                com.secureshield.ai.background.GmailSyncStateStore.markMessageProcessed(
+                                    applicationContext,
+                                    accountEmail,
+                                    email.messageId
+                                )
                                 scannedCount++
                             }
                         }
                         finishGmailFlow(
-                            if (scannedCount > 0) "Finished scanning $scannedCount new message(s)."
-                            else "No new messages could be scanned."
+                            if (scannedCount > 0) "Finished scanning $scannedCount new inbox message(s)."
+                            else "No new messages could be verified online."
                         )
                     }
                 }
@@ -1113,36 +1250,6 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this@MainActivity, result.message, Toast.LENGTH_SHORT).show()
                 }
             }
-        }
-    }
-
-    private fun scanDemoGmailMessage(statusText: String = "DEMO MESSAGE - not from your inbox") {
-        gmailScanInProgress = true
-        btnScanGmail.isEnabled = false
-        progressBar.visibility = View.VISIBLE
-        badgeCategory.text = statusText
-
-        val demoEmail = GmailEmail(
-            messageId = "demo-msg-${System.currentTimeMillis()}",
-            sender = "security-alert@fakebank-update.xyz",
-            recipient = "user@gmail.com",
-            subject = "URGENT: Your account has been suspended",
-            bodyText = "Dear customer, your account has been locked due to unauthorized activity. Please verify your identity immediately: http://192.168.1.1@secure-login-verify.xyz/account",
-            embeddedUrls = listOf("http://192.168.1.1@secure-login-verify.xyz/account")
-        )
-
-        lifecycleScope.launch {
-            badgeCategory.text = "Analyzing sample lure..."
-
-            textTarget.text = buildString {
-                appendLine("DEMO MESSAGE - not from your inbox")
-                appendLine("From: ${demoEmail.sender}")
-                demoEmail.recipient?.let { appendLine("To: $it") }
-                demoEmail.subject?.let { appendLine("Subject: $it") }
-                append("Message: ${demoEmail.messageId}")
-            }
-            executeScan(demoEmail.toScanInput(), "DEMO MESSAGE - not from your inbox", "Demo Email", "demo").join()
-            finishGmailFlow("Demo scan complete: 1 message analyzed.")
         }
     }
 
@@ -1280,8 +1387,10 @@ class MainActivity : AppCompatActivity() {
         notifyTitle: String,
         categorySuffix: String,
         sourceType: String = "unknown",
-        onScanCompleted: ((UnifiedScanResponse) -> Unit)? = null
+        onScanCompleted: ((UnifiedScanResponse) -> Unit)? = null,
+        gmailEmail: GmailEmail? = null
     ): Job {
+        currentGmailEmail = gmailEmail
         val resolvedInput = if (input.client_id.isNullOrBlank()) {
             input.copy(client_id = ClientIdProvider.getClientId(applicationContext))
         } else {
@@ -1311,15 +1420,26 @@ class MainActivity : AppCompatActivity() {
             val wakingTimer = launch {
                 if (ApiClient.isServerAwake) {
                     kotlinx.coroutines.delay(2500L)
+                    if (!isPreflightThreat) {
+                        badgeCategory.text = "Waking cloud server..."
+                    }
+                    textReasons.text = "Cloud defense server is taking longer than usual. Local protection remains active."
+                } else {
+                    if (!isPreflightThreat) {
+                        badgeCategory.text = "Waking cloud server..."
+                    }
+                    textReasons.text = "Waking cloud defense server (up to 60s on cold start). Local protection is active."
                 }
-                badgeCategory.text = "Waking server..."
-                textReasons.text = "Waking server..."
             }
 
             try {
                 badgeCategory.visibility = View.VISIBLE
-                badgeCategory.text = if (isPreflightThreat) "Verifying with Cloud AI..." else (if (!ApiClient.isServerAwake) "Waking server..." else "Scanning...")
-                textReasons.text = if (!ApiClient.isServerAwake) "Waking server..." else "Analyzing threat indicators via SecureShield AI..."
+                badgeCategory.text = if (isPreflightThreat) "Verifying with Cloud AI..." else (if (!ApiClient.isServerAwake) "Waking cloud server..." else "Scanning...")
+                textReasons.text = if (!ApiClient.isServerAwake) {
+                    "Waking cloud defense server (up to 60s on cold start). Local protection is active."
+                } else {
+                    "Analyzing threat indicators via SecureShield AI..."
+                }
 
                 val scanCoordinator = ApiClient.scanCoordinator
                 val scanKey = scanCoordinator.buildKey(resolvedInput)
@@ -1336,7 +1456,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 } else try {
                     scanCoordinator.deduplicate(scanKey) {
-                        val response = withTimeout(12000L) {
+                        val response = withTimeout(ApiClient.effectiveScanTimeoutMs()) {
                             withContext(Dispatchers.IO) {
                                 ApiClient.api.scan(resolvedInput)
                             }
@@ -1418,11 +1538,15 @@ class MainActivity : AppCompatActivity() {
 
                 currentResult = result
                 currentResultSourceType = sourceType
-                lifecycleScope.launch(Dispatchers.IO) {
-                    scanHistoryRepository.saveCompletedScan(result, sourceType)
-                    withContext(Dispatchers.Main) {
-                        refreshTelemetryMetrics()
-                        updateInboxTab()
+                val shouldPersistHistory = result.status != "failed_scan" &&
+                    !(sourceType == "gmail" && result.status == "local_heuristic_scan")
+                if (shouldPersistHistory) {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        scanHistoryRepository.saveCompletedScan(result, sourceType)
+                        withContext(Dispatchers.Main) {
+                            refreshTelemetryMetrics()
+                            updateInboxTab()
+                        }
                     }
                 }
                 layoutFeedback.visibility = View.VISIBLE
@@ -1459,8 +1583,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 applyVerdictBadgeStyle(result.classification)
 
-                val confidencePct = (result.risk_assessment.confidence * 100).toInt()
-                textScore.text = "Risk Score: ${formatScore(result.risk_score)} / 100 (Conf: ${confidencePct}%)"
+                textScore.text = "Risk Score: ${formatScore(result.risk_score)} / 100"
                 val assessment = result.risk_assessment
                 val completedEngines = result.results.filter { it.status == "success" }.map { it.engine_name }
                 val incompleteEngines = result.results.filter { it.status == "partial" || it.status == "error" }.map { it.engine_name }
@@ -1512,9 +1635,14 @@ class MainActivity : AppCompatActivity() {
                 val isThreat = isThreatClassification(result.classification)
                 updateHeroProtectionState(latestThreat = isThreat)
 
-                // Results are already rendered directly on screen in MainActivity HUD.
-                // Critical threats are logged, and SmartNotificationManager enforces policy.
-                if (isThreat && (result.classification.equals("Phishing", ignoreCase = true) || result.classification.equals("Malware", ignoreCase = true))) {
+                if (sourceType == "gmail" && gmailEmail != null) {
+                    com.secureshield.ai.notification.SmartNotificationManager.handleGmailScanVerdict(
+                        this@MainActivity,
+                        result,
+                        subject = gmailEmail.subject,
+                        messageId = gmailEmail.messageId
+                    )
+                } else if (isThreat && (result.classification.equals("Phishing", ignoreCase = true) || result.classification.equals("Malware", ignoreCase = true))) {
                     com.secureshield.ai.notification.SmartNotificationManager.handleScanVerdict(
                         this@MainActivity,
                         result,
@@ -1538,7 +1666,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showScanDetailDialog(result: UnifiedScanResponse) {
-        MainActivityDialogs.showScanDetailDialog(this, result, textTarget.text.toString())
+        MainActivityDialogs.showScanDetailDialog(this, result, textTarget.text.toString(), currentGmailEmail)
     }
 
     private fun handleServerUnavailable(onRetry: (() -> Unit)? = null) {
