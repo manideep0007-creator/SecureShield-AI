@@ -572,11 +572,34 @@ class URLEngine(BaseEngine):
                 is_whitelisted = threat_store.is_whitelisted_domain(root_domain)
 
         heuristics = lexical_heuristics(url, is_whitelisted=is_whitelisted, root_domain=root_domain)
-        gsb_result = await check_google_safe_browsing(url)
-        
+
+        from app.intelligence.external_providers import (
+            _normalize_public_ip,
+            check_abuseipdb,
+            check_alienvault_otx,
+        )
+
+        parsed_host = (urlparse(url).hostname or "").strip()
+        is_public_ip = _normalize_public_ip(parsed_host) is not None
+        otx_indicator = parsed_host if is_public_ip else (root_domain or parsed_host)
+        otx_type = "ip" if is_public_ip else "domain"
+
+        gsb_raw, abuse_raw, otx_raw = await asyncio.gather(
+            check_google_safe_browsing(url),
+            check_abuseipdb(parsed_host),
+            check_alienvault_otx(otx_indicator, indicator_type=otx_type),
+            return_exceptions=True,
+        )
+
+        gsb_result = gsb_raw if isinstance(gsb_raw, dict) else {"gsb_score": 0.0, "error": "GSB_EXCEPTION"}
+        abuse_res = abuse_raw if isinstance(abuse_raw, dict) else {"provider": "abuseipdb", "verdict": "unknown", "score": 0.0, "error": "ABUSEIPDB_EXCEPTION"}
+        otx_res = otx_raw if isinstance(otx_raw, dict) else {"provider": "alienvault_otx", "verdict": "unknown", "score": 0.0, "error": "OTX_EXCEPTION"}
+
         lexical = heuristics["lexical_score"]
         gsb = gsb_result["gsb_score"]
-        
+        abuse_score = float(abuse_res.get("score", 0.0) or 0.0)
+        otx_score = float(otx_res.get("score", 0.0) or 0.0)
+
         has_whitelisted_evasion = any(
             f in heuristics["lexical_flags"]
             for f in (
@@ -608,11 +631,60 @@ class URLEngine(BaseEngine):
             combined_score = 0.0
             confidence_level = 0.95
         else:
-            combined_score = lexical * 0.7 + gsb * 0.3
-            confidence_level = 0.80
-            
-        flags = heuristics["lexical_flags"] + gsb_result.get("gsb_threats", [])
-        evidence = heuristics.get("evidence", [])
+            max_external = max(gsb, abuse_score, otx_score)
+            malicious_providers = sum(
+                1 for res in (abuse_res, otx_res) if res.get("verdict") == "malicious"
+            )
+            if malicious_providers >= 2:
+                # Corroborated malicious intelligence across multiple independent providers (no double-counting sum)
+                corroborated = min(0.95, max_external + 0.15)
+                combined_score = min(1.0, max(lexical * 0.3 + corroborated * 0.7, corroborated))
+                confidence_level = 0.90
+            elif max_external > 0.0:
+                if lexical >= 0.40:
+                    # Single secondary provider corroborated by strong independent local evidence
+                    combined_score = min(1.0, lexical * 0.55 + max_external * 0.45)
+                    confidence_level = 0.82
+                else:
+                    # Single secondary provider without strong local corroboration cannot
+                    # independently escalate an otherwise clean URL to Phishing/Malware
+                    combined_score = min(0.44, max_external * 0.50 + lexical * 0.20)
+                    confidence_level = 0.70
+            else:
+                combined_score = lexical * 0.7 + gsb * 0.3
+                confidence_level = 0.80
+
+        flags = list(heuristics["lexical_flags"]) + list(gsb_result.get("gsb_threats", []))
+        evidence = list(heuristics.get("evidence", []))
+
+        # Append non-duplicated external intelligence flags & evidence
+        if not (is_whitelisted and not has_whitelisted_evasion):
+            if abuse_res.get("verdict") in ("malicious", "suspicious"):
+                flag_name = f"abuseipdb_{abuse_res['verdict']}"
+                if flag_name not in flags:
+                    flags.append(flag_name)
+                evidence.append(EvidenceItem(
+                    key="ABUSEIPDB_REPUTATION",
+                    value={
+                        "abuse_confidence_score": abuse_res.get("abuse_confidence_score"),
+                        "total_reports": abuse_res.get("total_reports"),
+                        "country_code": abuse_res.get("country_code"),
+                    },
+                    description=f"AbuseIPDB reported IP reputation as {abuse_res['verdict']} (confidence {abuse_res.get('abuse_confidence_score')}%).",
+                ))
+
+            if otx_res.get("verdict") in ("malicious", "suspicious"):
+                flag_name = f"otx_{otx_res['verdict']}"
+                if flag_name not in flags:
+                    flags.append(flag_name)
+                evidence.append(EvidenceItem(
+                    key="ALIENVAULT_OTX_INTEL",
+                    value={
+                        "pulse_count": otx_res.get("pulse_count"),
+                        "relevant_pulse_count": otx_res.get("relevant_pulse_count"),
+                    },
+                    description=f"AlienVault OTX matched {otx_res.get('pulse_count')} threat pulse(s) ({otx_res['verdict']}).",
+                ))
 
         if threat_match:
             source = threat_match.get("source", "ThreatFeed")
@@ -669,7 +741,14 @@ class URLEngine(BaseEngine):
             evidence=evidence,
             status=status,
             error_message=error_message,
-            metadata={**heuristics, **gsb_result}
+            metadata={
+                **heuristics,
+                **gsb_result,
+                "external_providers": {
+                    "abuseipdb": abuse_res,
+                    "alienvault_otx": otx_res,
+                },
+            }
         )
 
 # Register engine
