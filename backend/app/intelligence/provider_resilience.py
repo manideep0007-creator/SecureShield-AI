@@ -174,6 +174,10 @@ class ResilientProviderClient:
             if not future.done():
                 future.set_result(result)
             return result
+        except asyncio.CancelledError:
+            if not future.done():
+                future.cancel()
+            raise
         except Exception as exc:
             err_result = ProviderCallResult(ok=False, data={}, error=str(exc))
             if not future.done():
