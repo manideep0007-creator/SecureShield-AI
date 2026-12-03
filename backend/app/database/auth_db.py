@@ -1,5 +1,7 @@
+import base64
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
@@ -173,6 +175,13 @@ def init_auth_db() -> None:
                 "INSERT INTO schema_migrations (migration_id, applied_at) VALUES (?, ?)",
                 (legacy_mig_id, get_current_iso_timestamp()),
             )
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS revoked_sessions (
+                token_hash TEXT PRIMARY KEY,
+                revoked_at TEXT NOT NULL
+            )
+        """)
 
         # Migrate any legacy plaintext session tokens to SHA-256 hashes without invalidating active sessions
         cursor.execute("SELECT token FROM sessions")
@@ -586,17 +595,77 @@ def authenticate_or_create_google_user(
         }, "auto_created"
 
 
+def _get_session_signing_key() -> bytes:
+    """Derive a stable HMAC signing key from server config so sessions survive ephemeral restarts."""
+    secret = (os.getenv("SESSION_SIGNING_SECRET") or settings.API_KEY or "").strip()
+    return hashlib.sha256(f"secureshield-session:{secret}".encode("utf-8")).digest()
+
+
+def _sign_session_payload(payload: Dict[str, Any]) -> str:
+    raw_json = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    b64_payload = base64.urlsafe_b64encode(raw_json).decode("ascii").rstrip("=")
+    sig = hmac.new(_get_session_signing_key(), b64_payload.encode("ascii"), hashlib.sha256).digest()
+    b64_sig = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
+    return f"ss_token_{b64_payload}.{b64_sig}"
+
+
+def _verify_signed_session_token(token: str) -> Optional[Dict[str, Any]]:
+    if not token.startswith("ss_token_") or "." not in token:
+        return None
+    body = token[len("ss_token_"):]
+    parts = body.split(".", 1)
+    if len(parts) != 2:
+        return None
+    b64_payload, b64_sig = parts
+    if not b64_payload or not b64_sig:
+        return None
+    expected_sig = hmac.new(_get_session_signing_key(), b64_payload.encode("ascii"), hashlib.sha256).digest()
+    expected_b64 = base64.urlsafe_b64encode(expected_sig).decode("ascii").rstrip("=")
+    if not hmac.compare_digest(b64_sig, expected_b64):
+        return None
+    try:
+        padded = b64_payload + "=" * ((4 - len(b64_payload) % 4) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+        if not isinstance(payload, dict) or not payload.get("uid"):
+            return None
+        exp = float(payload.get("exp", 0))
+        if exp <= time.time():
+            return None
+        return payload
+    except Exception:
+        return None
+
+
 def create_session(user_id: str, duration_seconds: int = 30 * 86400) -> str:
-    """Generates an unguessable CSPRNG session token with expiration, storing only its SHA-256 hash."""
+    """Generates an HMAC-signed session token with expiration, storing only its SHA-256 hash."""
     init_auth_db()
     clean_expired_sessions()
-    token = f"ss_token_{secrets.token_urlsafe(32)}"
-    token_hash = hash_session_token(token)
     created_at = get_current_iso_timestamp()
-    expires_at = datetime.fromtimestamp(time.time() + duration_seconds, tz=timezone.utc).isoformat()
+    exp_ts = time.time() + duration_seconds
+    expires_at = datetime.fromtimestamp(exp_ts, tz=timezone.utc).isoformat()
 
+    user_claims: Dict[str, Any] = {
+        "uid": user_id,
+        "exp": int(exp_ts),
+        "jti": secrets.token_hex(8),
+    }
     with get_db_connection(get_auth_db_path()) as conn:
+        conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
+        u_row = cursor.execute(
+            "SELECT email, full_name, provider, google_sub, db_file, created_at FROM users WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if u_row:
+            user_claims["email"] = u_row["email"]
+            user_claims["name"] = u_row["full_name"]
+            user_claims["provider"] = u_row["provider"]
+            user_claims["db"] = u_row["db_file"]
+            if u_row["google_sub"]:
+                user_claims["sub"] = u_row["google_sub"]
+
+        token = _sign_session_payload(user_claims)
+        token_hash = hash_session_token(token)
         cursor.execute("""
             INSERT INTO sessions (token, user_id, created_at, expires_at)
             VALUES (?, ?, ?, ?)
@@ -607,7 +676,7 @@ def create_session(user_id: str, duration_seconds: int = 30 * 86400) -> str:
 
 
 def get_user_from_token(token: str) -> Optional[Dict[str, Any]]:
-    """Resolves active user session by hashing the token; returns None if invalid or expired."""
+    """Resolves active user session by hashing the token; rehydrates signed sessions after ephemeral restarts."""
     if not token or not token.strip():
         return None
     init_auth_db()
@@ -618,11 +687,16 @@ def get_user_from_token(token: str) -> Optional[Dict[str, Any]]:
     with get_db_connection(get_auth_db_path()) as conn:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
+
+        # Respect explicit logout revocation
+        if cursor.execute("SELECT 1 FROM revoked_sessions WHERE token_hash = ?", (token_hash,)).fetchone():
+            return None
+
         cursor.execute("""
             SELECT u.*, s.expires_at AS session_expires_at FROM users u
             JOIN sessions s ON u.user_id = s.user_id
-            WHERE s.token = ? AND s.expires_at > ?
-        """, (token_hash, now_iso))
+            WHERE s.token = ?
+        """, (token_hash,))
         row = cursor.fetchone()
         if row:
             row_dict = dict(row)
@@ -637,7 +711,38 @@ def get_user_from_token(token: str) -> Optional[Dict[str, Any]]:
                 except ValueError:
                     return None
             return row_dict
-    return None
+
+        # Fallback: if ephemeral SQLite was wiped (e.g. Render Free Tier restart), verify HMAC-signed token
+        claims = _verify_signed_session_token(token.strip())
+        if not claims:
+            return None
+
+        uid = str(claims["uid"])
+        email = str(claims.get("email") or f"{uid}@secureshield.local")
+        full_name = str(claims.get("name") or email.split("@")[0])
+        provider = str(claims.get("provider") or "email")
+        google_sub = claims.get("sub")
+        db_file = str(claims.get("db") or get_user_vault_db_path(uid))
+        exp_iso = datetime.fromtimestamp(float(claims["exp"]), tz=timezone.utc).isoformat()
+
+        existing_user = cursor.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+        if not existing_user:
+            cursor.execute(
+                """
+                INSERT OR IGNORE INTO users
+                (user_id, email, full_name, password_hash, provider, google_sub, db_file, created_at, last_login_at)
+                VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)
+                """,
+                (uid, email, full_name, provider, google_sub, db_file, now_iso, now_iso),
+            )
+        cursor.execute(
+            "INSERT OR IGNORE INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (token_hash, uid, now_iso, exp_iso),
+        )
+        conn.commit()
+
+        rehydrated = cursor.execute("SELECT * FROM users WHERE user_id = ?", (uid,)).fetchone()
+        return dict(rehydrated) if rehydrated else None
 
 
 def invalidate_session(token: str) -> bool:
@@ -649,8 +754,14 @@ def invalidate_session(token: str) -> bool:
     with get_db_connection(get_auth_db_path()) as conn:
         cursor = conn.cursor()
         cursor.execute("DELETE FROM sessions WHERE token = ?", (token_hash,))
+        deleted = cursor.rowcount > 0
+        if deleted:
+            cursor.execute(
+                "INSERT OR IGNORE INTO revoked_sessions (token_hash, revoked_at) VALUES (?, ?)",
+                (token_hash, get_current_iso_timestamp()),
+            )
         conn.commit()
-        return cursor.rowcount > 0
+        return deleted
 
 
 def clean_expired_sessions() -> int:

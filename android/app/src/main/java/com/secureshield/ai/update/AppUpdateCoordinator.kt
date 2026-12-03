@@ -24,7 +24,7 @@ class AppUpdateCoordinator(
     private val currentVersionNameProvider: () -> String = { BuildConfig.VERSION_NAME }
 ) {
     companion object {
-        private const val REQUEST_TIMEOUT_MS = 10_000L
+        private const val REQUEST_TIMEOUT_MS = 60_000L
 
         fun getInstalledVersion(context: Context): Pair<Int, String> {
             return try {
