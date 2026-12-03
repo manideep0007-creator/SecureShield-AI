@@ -28,7 +28,14 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            
+        </activity>
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:label="Scan with SecureShield AI"
+            android:theme="@style/Theme.SecureShield.Translucent">
             <!-- Handle shared text/links -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

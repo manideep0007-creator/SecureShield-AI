@@ -28,6 +28,7 @@ sealed class ShareDispatchResult {
 
 object SharedIntentRouter {
     private const val ACTION_SEND = "android.intent.action.SEND"
+    private const val ACTION_VIEW = "android.intent.action.VIEW"
     private const val SOURCE_CHANNEL = "android_share"
     private val urlPattern = Regex("(?i)https?://[^\\s<>\"']+")
 
@@ -36,7 +37,7 @@ object SharedIntentRouter {
         readFile: (String) -> SharedFileReadResult,
         executeScan: (ScanInput, SharedScanKind) -> Unit
     ): ShareDispatchResult {
-        if (payload.action != ACTION_SEND) {
+        if (payload.action != ACTION_SEND && payload.action != ACTION_VIEW) {
             return ShareDispatchResult.Rejected("Unsupported share action.")
         }
 
@@ -86,20 +87,42 @@ object SharedIntentRouter {
         return ShareDispatchResult.Dispatched(kind)
     }
 
-    private fun isSupportedFileMime(mimeType: String?): Boolean =
-        mimeType != null && (mimeType.startsWith("text/") || mimeType in SUPPORTED_APPLICATION_MIME_TYPES)
+    private fun isSupportedFileMime(mimeType: String?): Boolean {
+        if (mimeType == null || mimeType == "*/*") return true
+        if (mimeType.startsWith("video/") || mimeType.startsWith("audio/")) return false
+        return mimeType.startsWith("text/") ||
+            mimeType.startsWith("image/") ||
+            mimeType in SUPPORTED_APPLICATION_MIME_TYPES ||
+            mimeType.startsWith("application/vnd.openxmlformats-officedocument.")
+    }
 
     private fun isSupportedTextMime(mimeType: String): Boolean =
-        mimeType.startsWith("text/") || mimeType in SUPPORTED_APPLICATION_MIME_TYPES
+        mimeType == "*/*" || mimeType.startsWith("text/") || mimeType in SUPPORTED_TEXT_MIME_TYPES
 
     private fun findUrl(text: String?): String? = text?.let(urlPattern::find)?.value?.trimEnd('.', ',', ';', '!', ')', ']', '}')
 
     private fun isHttpUrl(value: String): Boolean =
         value.startsWith("http://", ignoreCase = true) || value.startsWith("https://", ignoreCase = true)
 
-    private val SUPPORTED_APPLICATION_MIME_TYPES = setOf(
+    private val SUPPORTED_TEXT_MIME_TYPES = setOf(
         "application/json",
         "application/xml",
         "application/x-www-form-urlencoded"
+    )
+
+    private val SUPPORTED_APPLICATION_MIME_TYPES = SUPPORTED_TEXT_MIME_TYPES + setOf(
+        "application/pdf",
+        "application/octet-stream",
+        "application/vnd.android.package-archive",
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/x-rar-compressed",
+        "application/x-7z-compressed",
+        "application/gzip",
+        "application/msword",
+        "application/vnd.ms-excel",
+        "application/vnd.ms-powerpoint",
+        "application/rtf",
+        "message/rfc822"
     )
 }

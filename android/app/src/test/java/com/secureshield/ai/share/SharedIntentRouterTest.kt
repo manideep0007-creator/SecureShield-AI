@@ -106,18 +106,59 @@ class SharedIntentRouterTest {
     }
 
     @Test
-    fun `unsupported MIME type is rejected without reading or scanning`() {
+    fun `unsupported video or audio MIME type is rejected without reading or scanning`() {
         val scans = mutableListOf<Pair<ScanInput, SharedScanKind>>()
         var reads = 0
         val result = SharedIntentRouter.dispatch(
-            SharedIntentPayload(actionSend, "application/pdf", streamUri = "content://provider/document"),
-            readFile = { reads++; SharedFileReadResult.Success("doc.pdf", "") },
+            SharedIntentPayload(actionSend, "video/mp4", streamUri = "content://provider/video"),
+            readFile = { reads++; SharedFileReadResult.Success("clip.mp4", "") },
             executeScan = { input, kind -> scans += input to kind }
         )
 
         assertTrue(result is ShareDispatchResult.Rejected)
         assertEquals(0, reads)
         assertTrue(scans.isEmpty())
+    }
+
+    @Test
+    fun `pdf image apk zip and null-mime shared files are accepted`() {
+        val mimes = listOf(
+            "application/pdf" to "invoice.pdf",
+            "image/png" to "qr.png",
+            "application/vnd.android.package-archive" to "app.apk",
+            "application/zip" to "bundle.zip",
+            null to "unknown.bin"
+        )
+        for ((mime, filename) in mimes) {
+            val scans = mutableListOf<Pair<ScanInput, SharedScanKind>>()
+            val result = SharedIntentRouter.dispatch(
+                SharedIntentPayload(actionSend, mime, streamUri = "content://provider/$filename"),
+                readFile = { SharedFileReadResult.Success(filename, "payload-bytes") },
+                executeScan = { input, kind -> scans += input to kind }
+            )
+            assertTrue("Expected $mime to dispatch", result is ShareDispatchResult.Dispatched)
+            assertEquals(1, scans.size)
+            assertEquals(SharedScanKind.FILE, scans.single().second)
+            assertEquals(filename, scans.single().first.file_name)
+        }
+    }
+
+    @Test
+    fun `ACTION_VIEW with https dataUri dispatches URL scan`() {
+        val scans = mutableListOf<Pair<ScanInput, SharedScanKind>>()
+        val result = SharedIntentRouter.dispatch(
+            SharedIntentPayload(
+                action = "android.intent.action.VIEW",
+                mimeType = null,
+                dataUri = "https://example.test/verify"
+            ),
+            readFile = { SharedFileReadResult.Failure("unused") },
+            executeScan = { input, kind -> scans += input to kind }
+        )
+
+        assertTrue(result is ShareDispatchResult.Dispatched)
+        assertEquals(SharedScanKind.URL, scans.single().second)
+        assertEquals("https://example.test/verify", scans.single().first.url)
     }
 
     @Test
