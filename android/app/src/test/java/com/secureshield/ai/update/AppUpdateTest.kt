@@ -488,8 +488,8 @@ class AppUpdateTest {
         val (code, name) = AppUpdateCoordinator.getInstalledVersion(context)
         assertEquals(com.secureshield.ai.BuildConfig.VERSION_CODE, code)
         assertEquals(com.secureshield.ai.BuildConfig.VERSION_NAME, name)
-        assertEquals(9, code)
-        assertEquals("1.0.9", name)
+        assertEquals(10, code)
+        assertEquals("1.0.10", name)
 
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
         val apkFile = File(updatesDir, "secureshield-update.apk").apply { writeText("apk") }
@@ -528,7 +528,7 @@ class AppUpdateTest {
         try {
             val currentVersionView = activity.findViewById<android.widget.TextView>(com.secureshield.ai.R.id.text_current_app_version)
             val checkUpdateButton = activity.findViewById<android.view.View>(com.secureshield.ai.R.id.btn_app_update)
-            assertEquals("Current: v1.0.9 (9)", currentVersionView.text.toString())
+            assertEquals("Current: v1.0.10 (10)", currentVersionView.text.toString())
             assertTrue(checkUpdateButton.hasOnClickListeners())
         } finally {
             activity.finish()

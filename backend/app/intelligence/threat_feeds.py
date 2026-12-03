@@ -111,7 +111,7 @@ PRE_SEEDED_MALWARE_HASHES: list[dict[str, Any]] = [
 TOP_WHITELIST_DOMAINS: list[str] = [
     "google.com", "accounts.google.com", "mail.google.com", "youtube.com",
     "microsoft.com", "login.microsoftonline.com", "apple.com", "appleid.apple.com",
-    "github.com", "amazon.com", "wikipedia.org", "cloudflare.com", "twitter.com",
+    "github.com", "render.com", "amazon.com", "wikipedia.org", "cloudflare.com", "twitter.com",
     "x.com", "linkedin.com", "netflix.com", "paypal.com", "chase.com",
     "bankofamerica.com", "wellsfargo.com", "dropbox.com", "yahoo.com", "bing.com",
     "duckduckgo.com", "reddit.com", "spotify.com", "instagram.com", "whatsapp.com",

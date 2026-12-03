@@ -146,10 +146,11 @@ class ShareActivity : AppCompatActivity() {
             val response: UnifiedScanResponse = try {
                 ApiClient.scanWithFallback(input)
             } catch (e: ScanAuthException) {
-                // If user hasn't signed in yet, still give immediate on-device heuristic protection.
+                // If user hasn't signed in or Render restarted and cleared ephemeral auth.db,
+                // run full on-device heuristics (including ZIP/URL inspection) and prompt re-auth.
                 OnDeviceHeuristicEngine.scan(input).copy(
                     status = "local_heuristic_scan",
-                    warnings = listOf("Sign in to unlock cloud threat intelligence (${e.message}).")
+                    warnings = listOf("Cloud session expired or not signed in — tap Open App to sign in for cloud intelligence.")
                 )
             } catch (e: ScanRateLimitException) {
                 OnDeviceHeuristicEngine.scan(input).copy(

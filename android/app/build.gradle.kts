@@ -36,8 +36,8 @@ android {
         applicationId = "com.secureshield.ai"
         minSdk = 24
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.0.9"
+        versionCode = 10
+        versionName = "1.0.10"
         
         buildConfigField("String", "BASE_URL", "\"${devBaseUrl}\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId}\"")

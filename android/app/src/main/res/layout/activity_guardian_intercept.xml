@@ -222,10 +222,11 @@
                                 android:letterSpacing="0.08" />
 
                             <TextView
+                                android:id="@+id/text_hud_vector_badge"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:background="@drawable/bg_badge_warning"
-                                android:text="TLS SPOOFED"
+                                android:text="RISK ALERT"
                                 android:textSize="9sp"
                                 android:textStyle="bold"
                                 android:textColor="@color/threat_warning"
@@ -246,9 +247,10 @@
                             android:padding="8dp" />
 
                         <TextView
+                            android:id="@+id/text_hud_threat_detail"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="⚠️ HOMOGRAPH ATTACK (ASCII 0x31 '1' mimics latin 'l')"
+                            android:text="Suspicious link indicators detected."
                             android:textSize="10sp"
                             android:textColor="@color/threat_critical"
                             android:fontFamily="monospace"

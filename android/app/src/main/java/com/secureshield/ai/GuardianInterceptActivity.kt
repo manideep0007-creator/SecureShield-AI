@@ -38,6 +38,20 @@ class GuardianInterceptActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.text_hud_url)?.text = targetUrl
         findViewById<TextView>(R.id.text_hud_score)?.text = validScore?.toString() ?: "--"
         findViewById<TextView>(R.id.text_hud_classification)?.text = classification
+        findViewById<TextView>(R.id.text_hud_vector_badge)?.text = when {
+            classification.contains("Blocked", ignoreCase = true) -> "USER BLOCKED"
+            classification.contains("Phishing", ignoreCase = true) || classification.contains("Malware", ignoreCase = true) -> "HIGH RISK"
+            else -> "RISK ALERT"
+        }
+        val reasonExtra = intent?.getStringExtra("reason")?.takeIf { it.isNotBlank() }
+        findViewById<TextView>(R.id.text_hud_threat_detail)?.let { detailView ->
+            if (reasonExtra != null) {
+                detailView.text = reasonExtra
+                detailView.visibility = android.view.View.VISIBLE
+            } else {
+                detailView.text = "Flagged as $classification (Risk ${validScore ?: "--"}/100)"
+            }
+        }
 
         findViewById<Button>(R.id.btn_hud_keep_safe)?.setOnClickListener {
             handleKeepSafe(targetUrl, classification, validScore)

@@ -150,17 +150,27 @@ def _analyze_idn_homograph(hostname: str, root_domain: str) -> tuple[bool, str |
     return False, None, ""
 
 
+OAUTH_METADATA_QUERY_KEYS = frozenset({"iss", "issuer", "origin", "aud", "client_id", "scope", "state"})
+
+
 def _detect_suspicious_redirect_param(url: str, root_domain: str) -> str | None:
     """Detects external redirect URLs embedded in query parameters."""
     parsed = urlparse(url)
     if not parsed.query:
         return None
     for key, val in parse_qsl(parsed.query, keep_blank_values=False):
+        if key.lower() in OAUTH_METADATA_QUERY_KEYS:
+            continue
         if key.lower() in REDIRECT_QUERY_KEYS or "http://" in val.lower() or "https://" in val.lower():
             decoded = unquote(val).strip()
             if decoded.startswith(("http://", "https://", "//")):
                 target_host = (urlparse(decoded if not decoded.startswith("//") else f"https:{decoded}").hostname or "").lower()
-                if target_host and target_host != root_domain.lower() and not target_host.endswith(f".{root_domain.lower()}"):
+                if (
+                    target_host
+                    and target_host != root_domain.lower()
+                    and not target_host.endswith(f".{root_domain.lower()}")
+                    and not threat_store.is_whitelisted_domain(decoded)
+                ):
                     return decoded
     return None
 

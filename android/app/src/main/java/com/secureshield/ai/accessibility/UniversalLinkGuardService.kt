@@ -131,6 +131,18 @@ class UniversalLinkGuardService : AccessibilityService() {
                     } finally {
                         repStore.close()
                     }
+                    val normalizedHost = com.secureshield.ai.vpn.DomainNormalizer.normalize(url)
+                    if (normalizedHost != null && com.secureshield.ai.engine.OnDeviceHeuristicEngine.isTrustedDomain(normalizedHost)) {
+                        if (cachedDomainRep != null && cachedDomainRep.source == "guardian_keep_safe") {
+                            val cleanupStore = com.secureshield.ai.vpn.LocalReputationStore(applicationContext)
+                            try {
+                                cleanupStore.setUserAllowlisted(normalizedHost, true)
+                            } finally {
+                                cleanupStore.close()
+                            }
+                        }
+                        continue
+                    }
                     if (cachedDomainRep != null && cachedDomainRep.verdict == com.secureshield.ai.vpn.ReputationVerdict.BLOCK) {
                         val blockedVerdict = buildBlockedDomainVerdict(url, cachedDomainRep)
                         handleScanVerdict(blockedVerdict, sourcePackage, targetDisplay = url)

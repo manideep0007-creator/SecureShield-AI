@@ -171,4 +171,34 @@ class OnDeviceHeuristicEngineTest {
         )
         assertTrue("Score should exceed safe cap, got ${resp.risk_score}", resp.risk_score >= 30f)
     }
+
+    @Test
+    fun `render dashboard and github oauth callback URL are classified as Safe`() {
+        val dash = OnDeviceHeuristicEngine.scan(
+            ScanInput(url = "https://dashboard.render.com")
+        )
+        assertEquals("Safe", dash.classification)
+
+        val oauth = OnDeviceHeuristicEngine.scan(
+            ScanInput(url = "https://dashboard.render.com/oauth/github?code=0285f610a7329a39e7a8&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth&state=bdbe59eb")
+        )
+        assertEquals("Safe", oauth.classification)
+        assertFalse(oauth.risk_assessment.flags.contains("suspicious_external_redirect"))
+    }
+
+    @Test
+    fun `zip archive containing phishing urls or threat filename is flagged`() {
+        val baos = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("phishing_urls.txt"))
+            zos.write("http://paypa1-verify.xyz/login\n".toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+        val b64 = "base64:" + java.util.Base64.getEncoder().encodeToString(baos.toByteArray())
+        val resp = OnDeviceHeuristicEngine.scan(
+            ScanInput(file_name = "phishing+websites.zip", file_bytes = b64)
+        )
+        assertTrue("Expected non-Safe verdict for phishing zip, got ${resp.classification} (${resp.risk_score})", resp.risk_score >= 30f)
+        assertTrue(resp.risk_assessment.flags.contains("suspicious_filename_indicator"))
+    }
 }

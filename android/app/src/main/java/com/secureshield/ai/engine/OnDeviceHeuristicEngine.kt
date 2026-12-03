@@ -32,7 +32,7 @@ object OnDeviceHeuristicEngine {
     private val TRUSTED_ROOT_DOMAINS = setOf(
         "google.com", "google.co.in", "google.co.uk", "youtube.com", "microsoft.com",
         "live.com", "office.com", "apple.com", "icloud.com", "amazon.com", "amazon.in",
-        "github.com", "gitlab.com", "wikipedia.org", "wikimedia.org", "linkedin.com",
+        "github.com", "gitlab.com", "render.com", "wikipedia.org", "wikimedia.org", "linkedin.com",
         "twitter.com", "x.com", "facebook.com", "instagram.com", "whatsapp.com",
         "netflix.com", "spotify.com", "yahoo.com", "bing.com", "reddit.com",
         "stackoverflow.com", "dropbox.com", "adobe.com", "zoom.us", "slack.com"
@@ -314,12 +314,17 @@ object OnDeviceHeuristicEngine {
         return false to null
     }
 
+    private val OAUTH_METADATA_QUERY_KEYS = setOf(
+        "iss", "issuer", "origin", "aud", "client_id", "scope", "state"
+    )
+
     private fun detectExternalRedirectParam(uri: URI?, rootDomain: String): String? {
         val query = uri?.rawQuery ?: return null
         for (pair in query.split('&')) {
             val idx = pair.indexOf('=')
             if (idx <= 0) continue
             val key = pair.substring(0, idx).lowercase()
+            if (key in OAUTH_METADATA_QUERY_KEYS) continue
             val rawVal = pair.substring(idx + 1)
             val decoded = try {
                 URLDecoder.decode(rawVal, "UTF-8").trim()
@@ -334,7 +339,11 @@ object OnDeviceHeuristicEngine {
                     } catch (_: Exception) {
                         ""
                     }
-                    if (targetHost.isNotBlank() && targetHost != rootDomain && !targetHost.endsWith(".$rootDomain")) {
+                    if (targetHost.isNotBlank() &&
+                        targetHost != rootDomain &&
+                        !targetHost.endsWith(".$rootDomain") &&
+                        !isTrustedDomain(targetHost)
+                    ) {
                         return decoded
                     }
                 }
@@ -626,6 +635,25 @@ object OnDeviceHeuristicEngine {
             score += 45f
         }
 
+        // 4. Suspicious threat-related filename
+        val suspiciousNameHints = listOf("phishing", "malware", "trojan", "ransom", "keylogger", "stealer", "exploit", "payload")
+        if (suspiciousNameHints.any { name.contains(it) }) {
+            flags.add("suspicious_filename_indicator")
+            evidence.add(EvidenceItem("FILE_NAME", fileName.orEmpty(), "Filename contains high-risk threat terminology: ${fileName.orEmpty()}"))
+            score += 35f
+        }
+
+        // 5. Inspect decoded file / ZIP archive contents for embedded dangerous files or phishing URLs
+        val rawBytes = decodeFilePayloadBytes(fileBytes)
+        if (rawBytes != null && rawBytes.isNotEmpty()) {
+            if (ext == "zip" || isZipHeader(rawBytes)) {
+                score += inspectZipArchive(rawBytes, flags, evidence)
+            } else {
+                val textSample = rawBytes.toString(Charsets.UTF_8).take(65_536)
+                score += inspectEmbeddedTextAndUrls(textSample, flags, evidence)
+            }
+        }
+
         val finalScore = min(100f, score)
 
         return EngineResult(
@@ -759,10 +787,108 @@ object OnDeviceHeuristicEngine {
         else -> null
     }
 
+    private fun decodeFilePayloadBytes(fileBytes: String?): ByteArray? {
+        if (fileBytes.isNullOrBlank()) return null
+        return if (fileBytes.startsWith("base64:")) {
+            try {
+                java.util.Base64.getDecoder().decode(fileBytes.removePrefix("base64:"))
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            fileBytes.toByteArray(Charsets.UTF_8)
+        }
+    }
+
+    private fun isZipHeader(bytes: ByteArray): Boolean =
+        bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
+
+    private fun inspectZipArchive(
+        zipBytes: ByteArray,
+        flags: MutableList<String>,
+        evidence: MutableList<EvidenceItem>
+    ): Float {
+        var addedScore = 0f
+        var entriesInspected = 0
+        var totalTextRead = 0
+        val textContentBuilder = StringBuilder()
+
+        try {
+            java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(zipBytes)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null && entriesInspected < 50) {
+                    entriesInspected++
+                    if (!entry.isDirectory) {
+                        val entryName = entry.name.lowercase()
+                        val entryExt = entryName.substringAfterLast('.', "")
+                        if (DANGEROUS_FILE_EXTENSIONS.contains(entryExt)) {
+                            if (!flags.contains("zip_contains_executable")) {
+                                flags.add("zip_contains_executable")
+                                evidence.add(EvidenceItem("ARCHIVE_ENTRY", entry.name, "Archive contains executable/script payload: ${entry.name}"))
+                                addedScore += 75f
+                            }
+                        } else if (entryExt in setOf("txt", "csv", "html", "htm", "json", "xml", "url", "md", "log") && totalTextRead < 131_072) {
+                            val buf = ByteArray(4096)
+                            val out = java.io.ByteArrayOutputStream()
+                            while (totalTextRead < 131_072) {
+                                val n = zis.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                totalTextRead += n
+                            }
+                            textContentBuilder.append('\n').append(out.toString("UTF-8"))
+                        }
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        } catch (_: Exception) {
+            // Ignore malformed archive errors
+        }
+
+        if (textContentBuilder.isNotEmpty()) {
+            addedScore += inspectEmbeddedTextAndUrls(textContentBuilder.toString(), flags, evidence)
+        }
+        return addedScore
+    }
+
+    private fun inspectEmbeddedTextAndUrls(
+        text: String,
+        flags: MutableList<String>,
+        evidence: MutableList<EvidenceItem>
+    ): Float {
+        var addedScore = 0f
+        val urls = URL_REGEX.findAll(text).map { it.value }.distinct().take(10).toList()
+        var maxUrlScore = 0f
+        for (u in urls) {
+            val res = analyzeUrl(u) ?: continue
+            if (res.risk_score > maxUrlScore) {
+                maxUrlScore = res.risk_score
+            }
+            if (res.risk_score >= 30f && !flags.contains("embedded_suspicious_url")) {
+                flags.add("embedded_suspicious_url")
+                evidence.add(EvidenceItem("EMBEDDED_URL", u, "File contains suspicious or deceptive URL: $u"))
+            }
+        }
+        addedScore += maxUrlScore
+
+        val nlp = analyzeText(text.take(16_384))
+        if (nlp != null && nlp.risk_score >= 30f) {
+            addedScore = max(addedScore, nlp.risk_score)
+            flags.addAll(nlp.flags.filter { !flags.contains(it) })
+            evidence.addAll(nlp.evidence)
+        }
+        return addedScore
+    }
+
     private fun malwareFlagToReason(flag: String): String? = when (flag) {
         "dangerous_executable_extension" -> "File payload uses an executable or script format known to deliver malicious code."
         "double_extension_anomaly" -> "Deceptive double extension detected attempting to disguise an executable as a document."
         "macro_enabled_document" -> "Document contains macro execution capabilities frequently leveraged in targeted attacks."
+        "suspicious_filename_indicator" -> "Filename contains high-risk threat terminology (e.g., phishing, malware, payload)."
+        "zip_contains_executable" -> "Archive contains an executable or script payload."
+        "embedded_suspicious_url" -> "File contains suspicious or deceptive URLs."
         else -> null
     }
 
